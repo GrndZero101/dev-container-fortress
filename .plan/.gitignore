@@ -2,3 +2,4 @@
 .hookstate
 loop.log
 *.tmp
+.verify/
