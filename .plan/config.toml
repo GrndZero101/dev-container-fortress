@@ -8,3 +8,4 @@ allow_skip_verify = true
 max_stop_blocks = 0
 board_file = "TODO.md"
 board_notes = "none"
+claude_skill_scope = "user"
