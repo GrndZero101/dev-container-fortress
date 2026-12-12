@@ -1,0 +1,2 @@
+.plan/tasks.jsonl  merge=tp-tasks
+.plan/events.jsonl merge=tp-events
