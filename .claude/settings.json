@@ -6,6 +6,29 @@
   "permissions": {
     "allow": [
       "Bash(tp *)"
+    ],
+    "deny": [
+      "Bash(tp approve *)",
+      "Bash(tp reopen *)",
+      "Bash(tp edit * --allow-path *)",
+      "Bash(tp add * --allow-path *)",
+      "Bash(tp unblock * --reset-rounds*)",
+      "Bash(tp task approve *)",
+      "Bash(tp task reopen *)",
+      "Bash(tp task edit * --allow-path *)",
+      "Bash(tp task add * --allow-path *)",
+      "Bash(tp task unblock * --reset-rounds*)",
+      "Bash(tp edit * --allow-path=*)",
+      "Bash(tp add * --allow-path=*)",
+      "Bash(tp task edit * --allow-path=*)",
+      "Bash(tp task add * --allow-path=*)",
+      "Bash(tp -* approve *)",
+      "Bash(tp -* approve)",
+      "Bash(tp -* reopen *)",
+      "Bash(tp -* reopen)",
+      "Bash(tp -* edit * --allow-path*)",
+      "Bash(tp -* add * --allow-path*)",
+      "Bash(tp -* unblock * --reset-rounds*)"
     ]
   },
   "hooks": {
