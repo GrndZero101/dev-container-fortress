@@ -289,8 +289,11 @@
       - gitmux
       - sesh
       # Host-only ([homebrew.host] in the tool pool): the devcontainer CLI for
-      # workbench terminal mode. The container floor leaves it out.
+      # workbench terminal mode, and VHS with the ttyd it needs (its formula pulls
+      # in only ffmpeg) to record demo tapes. The container floor leaves them out.
       - devcontainer
+      - vhs
+      - ttyd
 
   pre_tasks:
     - name: Prove Ansible reachability

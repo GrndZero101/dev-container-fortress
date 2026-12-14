@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 54 tasks · 5 done · 0 doing · 17 blocked
+> 55 tasks · 6 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -18,13 +18,14 @@
 - [ ] T-0009 Decide: does a workbench need Docker inside it (Docker-in-Docker, rootless, or Sysbox)? — blocked: Operator decision: record the choice with tp note, then close or unblock.
 - [ ] T-0010 Operator: in-workbench agent checks and a multi-hour bypass-mode Claude Code task delivered as a PR — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 
-## M-0003 M5e: Zero to Hero developer workstation (1/5)
+## M-0003 M5e: Zero to Hero developer workstation (2/6)
 
 - [ ] T-0011 M5e-1: Developer mode for shell-config
 - [ ] T-0012 M5e-2: macOS host mode in the installer
 - [ ] T-0013 M5e-3: Shorten the developer path to at most four commands — waiting on T-0011
 - [ ] T-0014 Operator: M5e closing runs (bare-metal Ubuntu and Apple silicon macOS cold and timed, WSL2 regression, shell-config branch lived in for a day) — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [x] T-0043 Operator: cold timed bare-metal Ubuntu baseline run (M5e baseline and docs read-through) — done 2026-11-27
+- [x] T-0044 Install VHS and ttyd on workstations, so a repo's demo tape records — done 2026-12-14
 
 ## M-0004 M6: Operator CLI maturity (0/4)
 

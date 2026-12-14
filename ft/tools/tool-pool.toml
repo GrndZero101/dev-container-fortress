@@ -58,6 +58,10 @@ formulae = []
 [homebrew.host]
 formulae = [
   "devcontainer",
+  # VHS records a repo's demo tape (`vhs docs/demo.tape`) as a GIF. The formula
+  # pulls in ffmpeg but not ttyd, which VHS also needs on PATH.
+  "vhs",
+  "ttyd",
 ]
 
 [homebrew.macos]
