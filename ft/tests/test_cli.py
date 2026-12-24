@@ -14,22 +14,7 @@ from pathlib import Path
 
 import pytest
 import typer
-from ft.cli import (
-    _build_workspace_profile,
-    _deploy_rsync_command,
-    _effective_install_root,
-    _init_test_workspace_secrets,
-    _load_workspace_profile_manifest,
-    _up_workspace_profile,
-    _validate_workspace_auth_runtime,
-    _validate_workspace_profile,
-    _workspace_auth_checks,
-    _workspace_layer_command_checks,
-    _workspace_persisted_container_path,
-    _workspace_profile_names,
-    _workspace_shell_config_resolution,
-    app,
-)
+from ft.cli import _deploy_rsync_command, _effective_install_root, app
 from ft.installer import build_plan, install_tool
 from ft.models import (
     HostTargetManifest,
@@ -41,7 +26,7 @@ from ft.models import (
 from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
 
-from ft import common, containers, hosts, infra, ssh
+from ft import common, containers, hosts, infra, ssh, workspaces
 
 runner = CliRunner()
 
@@ -2721,7 +2706,9 @@ def test_deploy_sync_requires_shell_config_checkout_by_default(
     monkeypatch.setattr(
         "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
     )
-    monkeypatch.setattr("ft.cli._workspace_default_shell_config_checkout", lambda: None)
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_default_shell_config_checkout", lambda: None
+    )
 
     result = runner.invoke(
         app,
@@ -3024,9 +3011,11 @@ def test_workspace_status_defaults_to_all_profiles(monkeypatch: object) -> None:
     """Workspace status should render every repo-owned profile when omitted."""
     calls: list[list[str]] = []
 
-    monkeypatch.setattr("ft.cli._workspace_profile_names", lambda: ["ubuntu-base"])
     monkeypatch.setattr(
-        "ft.cli._render_workspace_status",
+        "ft.workspaces.workspace_profile_names", lambda: ["ubuntu-base"]
+    )
+    monkeypatch.setattr(
+        "ft.workspaces.render_workspace_status",
         lambda profiles: calls.append(profiles),
     )
 
@@ -3039,7 +3028,7 @@ def test_workspace_status_defaults_to_all_profiles(monkeypatch: object) -> None:
 def test_workspace_profile_manifest_includes_named_profiles() -> None:
     """The repo-owned workspace manifest should expose the initial profile set."""
 
-    assert _workspace_profile_names() == [
+    assert workspaces.workspace_profile_names() == [
         "ubuntu-base",
         "ubuntu-cloud-aws",
         "ubuntu-cloud-azure",
@@ -3048,7 +3037,7 @@ def test_workspace_profile_manifest_includes_named_profiles() -> None:
         "ubuntu-gitforge",
         "ubuntu-secrets",
     ]
-    manifest = _load_workspace_profile_manifest()
+    manifest = workspaces.load_workspace_profile_manifest()
     assert manifest.profiles["ubuntu-full-rolling"].os_release == "rolling"
     assert manifest.profiles["ubuntu-full"].os_release is None
     assert sorted(manifest.tool_layers) == ["aws", "azure", "gitforge", "secrets"]
@@ -3069,10 +3058,10 @@ def test_workspace_profile_manifest_includes_named_profiles() -> None:
 def test_workspace_persisted_mounts_never_hide_the_image_data_root() -> None:
     """No profile mount may cover the image-owned XDG data root wholesale."""
 
-    manifest = _load_workspace_profile_manifest()
+    manifest = workspaces.load_workspace_profile_manifest()
     for profile in manifest.profiles.values():
         for mount_name in profile.persisted_mounts:
-            container_path = _workspace_persisted_container_path(mount_name)
+            container_path = workspaces.workspace_persisted_container_path(mount_name)
             assert container_path.rstrip("/") != "/home/vscode/.local/share"
             assert container_path.rstrip("/") != "/home/vscode/.local"
 
@@ -3080,9 +3069,12 @@ def test_workspace_persisted_mounts_never_hide_the_image_data_root() -> None:
 def test_workspace_forge_mounts_target_the_cli_config_dirs() -> None:
     """The gh and glab mounts cover the directories the CLIs actually use."""
 
-    assert _workspace_persisted_container_path("gh") == "/home/vscode/.config/gh"
     assert (
-        _workspace_persisted_container_path("glab") == "/home/vscode/.config/glab-cli"
+        workspaces.workspace_persisted_container_path("gh") == "/home/vscode/.config/gh"
+    )
+    assert (
+        workspaces.workspace_persisted_container_path("glab")
+        == "/home/vscode/.config/glab-cli"
     )
 
 
@@ -3097,7 +3089,7 @@ def test_validate_workspace_profile_fails_when_ft_does_not_run(
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_shell_config_resolution",
+        "ft.workspaces.workspace_shell_config_resolution",
         lambda checkout: {"available": False, "detail": "not mounted"},
     )
     shell_outputs = {
@@ -3118,7 +3110,7 @@ def test_validate_workspace_profile_fails_when_ft_does_not_run(
 
     monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
-    report = _validate_workspace_profile(
+    report = workspaces.validate_workspace_profile(
         "ubuntu-base",
         WorkspaceProfileDefinition(
             description="base",
@@ -3139,7 +3131,7 @@ def test_workspace_build_uses_resolved_profile(monkeypatch: object) -> None:
     calls: list[tuple[str, str, bool]] = []
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
@@ -3150,7 +3142,7 @@ def test_workspace_build_uses_resolved_profile(monkeypatch: object) -> None:
         calls.append((profile_name, kwargs["shell_config_source"], kwargs["no_cache"]))
         return True
 
-    monkeypatch.setattr("ft.cli._build_workspace_profile", fake_build)
+    monkeypatch.setattr("ft.workspaces.build_workspace_profile", fake_build)
 
     result = runner.invoke(
         app,
@@ -3245,7 +3237,7 @@ def test_build_workspace_profile_forwards_image_build_layer_args(
     calls: list[dict[str, object]] = []
 
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "tool_layers": {
@@ -3279,7 +3271,7 @@ def test_build_workspace_profile_forwards_image_build_layer_args(
     )
 
     assert (
-        _build_workspace_profile(
+        workspaces.build_workspace_profile(
             "ubuntu-gitforge",
             profile,
             shell_config_source="github",
@@ -3300,7 +3292,7 @@ def test_build_workspace_profile_forwards_os_release(monkeypatch: object) -> Non
 
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "profiles": {
@@ -3324,7 +3316,7 @@ def test_build_workspace_profile_forwards_os_release(monkeypatch: object) -> Non
     )
 
     assert (
-        _build_workspace_profile(
+        workspaces.build_workspace_profile(
             "ubuntu-rolling",
             profile,
             shell_config_source="github",
@@ -3360,7 +3352,7 @@ def test_workspace_up_passes_shell_config_checkout(
     calls: list[tuple[str, Path | None]] = []
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
@@ -3371,7 +3363,7 @@ def test_workspace_up_passes_shell_config_checkout(
         calls.append((profile_name, kwargs["shell_config_checkout"]))
         return True
 
-    monkeypatch.setattr("ft.cli._up_workspace_profile", fake_up)
+    monkeypatch.setattr("ft.workspaces.up_workspace_profile", fake_up)
 
     result = runner.invoke(
         app,
@@ -3393,14 +3385,14 @@ def test_workspace_exec_runs_command(monkeypatch: object) -> None:
     calls: list[tuple[str, list[str]]] = []
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
         ),
     )
     monkeypatch.setattr(
-        "ft.cli._exec_workspace_profile",
+        "ft.workspaces.exec_workspace_profile",
         lambda profile_name, command: calls.append((profile_name, command)) or 0,
     )
 
@@ -3418,7 +3410,7 @@ def test_workspace_doctor_supports_json_output(monkeypatch: object) -> None:
     calls: list[tuple[str, bool]] = []
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
@@ -3435,7 +3427,7 @@ def test_workspace_doctor_supports_json_output(monkeypatch: object) -> None:
         calls.append((profile_name, json_output))
         return True
 
-    monkeypatch.setattr("ft.cli._run_workspace_doctor", fake_doctor)
+    monkeypatch.setattr("ft.workspaces.run_workspace_doctor", fake_doctor)
 
     result = runner.invoke(app, ["workspace", "doctor", "--json", "ubuntu-base"])
 
@@ -3446,14 +3438,14 @@ def test_workspace_doctor_supports_json_output(monkeypatch: object) -> None:
 def test_workspace_validate_supports_json_output(monkeypatch: object) -> None:
     """Workspace validate should emit structured JSON when requested."""
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
         ),
     )
     monkeypatch.setattr(
-        "ft.cli._validate_workspace_profile",
+        "ft.workspaces.validate_workspace_profile",
         lambda profile_name, profile, **kwargs: {
             "profile": profile_name,
             "container": f"dev-fortress-workspace-{profile_name}",
@@ -3474,7 +3466,7 @@ def test_workspace_auth_doctor_supports_json_output(monkeypatch: object) -> None
     calls: list[tuple[str, bool]] = []
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
@@ -3490,7 +3482,7 @@ def test_workspace_auth_doctor_supports_json_output(monkeypatch: object) -> None
         calls.append((profile_name, json_output))
         return True
 
-    monkeypatch.setattr("ft.cli._run_workspace_auth_doctor", fake_auth_doctor)
+    monkeypatch.setattr("ft.workspaces.run_workspace_auth_doctor", fake_auth_doctor)
 
     result = runner.invoke(
         app, ["workspace", "auth", "doctor", "--json", "ubuntu-base"]
@@ -3503,14 +3495,14 @@ def test_workspace_auth_doctor_supports_json_output(monkeypatch: object) -> None
 def test_workspace_auth_validate_supports_json_output(monkeypatch: object) -> None:
     """Workspace auth validate should emit structured JSON when requested."""
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
         ),
     )
     monkeypatch.setattr(
-        "ft.cli._validate_workspace_auth_runtime",
+        "ft.workspaces.validate_workspace_auth_runtime",
         lambda profile_name, profile: {
             "profile": profile_name,
             "container": f"dev-fortress-workspace-{profile_name}",
@@ -3575,7 +3567,7 @@ def test_validate_workspace_auth_runtime_reports_secrets_readiness(
 
     monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "tool_layers": {
@@ -3602,7 +3594,7 @@ def test_validate_workspace_auth_runtime_reports_secrets_readiness(
         tool_layers=["secrets"],
     )
 
-    report = _validate_workspace_auth_runtime("ubuntu-secrets", profile)
+    report = workspaces.validate_workspace_auth_runtime("ubuntu-secrets", profile)
     check_map = {check["check"]: check for check in report["checks"]}
 
     assert report["success"] is True
@@ -3652,9 +3644,9 @@ def test_workspace_secrets_init_test_creates_disposable_state(
     ]
     shell_commands: list[str] = []
 
-    monkeypatch.setattr("ft.cli._workspace_exists", lambda profile_name: True)
+    monkeypatch.setattr("ft.workspaces.workspace_exists", lambda profile_name: True)
     monkeypatch.setattr(
-        "ft.cli._validate_workspace_auth_runtime",
+        "ft.workspaces.validate_workspace_auth_runtime",
         lambda profile_name, profile: reports.pop(0),
     )
 
@@ -3670,7 +3662,7 @@ def test_workspace_secrets_init_test_creates_disposable_state(
         tool_layers=["secrets"],
     )
 
-    report = _init_test_workspace_secrets("ubuntu-secrets", profile)
+    report = workspaces.init_test_workspace_secrets("ubuntu-secrets", profile)
     check_map = {check["check"]: check for check in report["checks"]}
 
     assert report["success"] is True
@@ -3688,9 +3680,9 @@ def test_workspace_secrets_init_test_refuses_existing_state(
     """Disposable secrets bootstrap should not overwrite existing state by default."""
     from ft.models import WorkspaceProfileDefinition
 
-    monkeypatch.setattr("ft.cli._workspace_exists", lambda profile_name: True)
+    monkeypatch.setattr("ft.workspaces.workspace_exists", lambda profile_name: True)
     monkeypatch.setattr(
-        "ft.cli._validate_workspace_auth_runtime",
+        "ft.workspaces.validate_workspace_auth_runtime",
         lambda profile_name, profile: {
             "success": True,
             "checks": [
@@ -3714,7 +3706,7 @@ def test_workspace_secrets_init_test_refuses_existing_state(
         tool_layers=["secrets"],
     )
 
-    report = _init_test_workspace_secrets("ubuntu-secrets", profile)
+    report = workspaces.init_test_workspace_secrets("ubuntu-secrets", profile)
     check_map = {check["check"]: check for check in report["checks"]}
 
     assert report["success"] is False
@@ -3761,9 +3753,9 @@ def test_workspace_secrets_init_test_force_uses_alias_safe_cleanup(
     ]
     shell_commands: list[str] = []
 
-    monkeypatch.setattr("ft.cli._workspace_exists", lambda profile_name: True)
+    monkeypatch.setattr("ft.workspaces.workspace_exists", lambda profile_name: True)
     monkeypatch.setattr(
-        "ft.cli._validate_workspace_auth_runtime",
+        "ft.workspaces.validate_workspace_auth_runtime",
         lambda profile_name, profile: reports.pop(0),
     )
 
@@ -3779,7 +3771,9 @@ def test_workspace_secrets_init_test_force_uses_alias_safe_cleanup(
         tool_layers=["secrets"],
     )
 
-    report = _init_test_workspace_secrets("ubuntu-secrets", profile, force=True)
+    report = workspaces.init_test_workspace_secrets(
+        "ubuntu-secrets", profile, force=True
+    )
 
     assert report["success"] is True
     assert shell_commands[0].startswith("command find ")
@@ -3795,14 +3789,14 @@ def test_workspace_mount_plan_supports_json_output(
     shell_config_checkout.mkdir()
 
     monkeypatch.setattr(
-        "ft.cli._resolve_workspace_profile",
+        "ft.workspaces.resolve_workspace_profile",
         lambda profile_name: (
             profile_name,
             object(),
         ),
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_mount_plan_payload",
+        "ft.workspaces.workspace_mount_plan_payload",
         lambda profile_name, profile, **kwargs: {
             "profile": profile_name,
             "target": "ubuntu",
@@ -3861,7 +3855,7 @@ def test_workspace_shell_config_resolution_explicit(tmp_path: Path) -> None:
     shell_config_checkout = tmp_path / "shell-config"
     shell_config_checkout.mkdir()
 
-    resolution = _workspace_shell_config_resolution(shell_config_checkout)
+    resolution = workspaces.workspace_shell_config_resolution(shell_config_checkout)
 
     assert resolution["source"] == "explicit"
     assert resolution["available"] is True
@@ -3871,9 +3865,11 @@ def test_workspace_shell_config_resolution_explicit(tmp_path: Path) -> None:
 def test_workspace_shell_config_resolution_missing_default(monkeypatch: object) -> None:
     """Missing default shell-config checkouts should produce actionable detail."""
 
-    monkeypatch.setattr("ft.cli._workspace_default_shell_config_checkout", lambda: None)
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_default_shell_config_checkout", lambda: None
+    )
 
-    resolution = _workspace_shell_config_resolution(None)
+    resolution = workspaces.workspace_shell_config_resolution(None)
 
     assert resolution["source"] == "none"
     assert resolution["available"] is False
@@ -3909,7 +3905,7 @@ def test_workspace_auth_checks_reflect_profile_mounts(
         tool_layers=["gitforge", "aws"],
     )
 
-    checks = _workspace_auth_checks("ubuntu-gitforge", profile)
+    checks = workspaces.workspace_auth_checks("ubuntu-gitforge", profile)
     check_map = {check["check"]: check for check in checks}
 
     assert check_map["ssh_agent"]["stat"] == "WARN"
@@ -3933,7 +3929,7 @@ def test_workspace_auth_checks_honor_browser_env(monkeypatch: object) -> None:
         tool_layers=["gitforge"],
     )
 
-    checks = _workspace_auth_checks("ubuntu-gitforge", profile)
+    checks = workspaces.workspace_auth_checks("ubuntu-gitforge", profile)
     check_map = {check["check"]: check for check in checks}
 
     assert check_map["gh_browser_env"]["stat"] == "OK"
@@ -3951,7 +3947,7 @@ def test_workspace_auth_checks_report_wsl_browser_strategy(
     monkeypatch.delenv("GH_BROWSER", raising=False)
     monkeypatch.setenv("WSL_DISTRO_NAME", "dev-fortress")
     monkeypatch.setattr(
-        "ft.cli._workspace_wsl_windows_system_path",
+        "ft.workspaces.workspace_wsl_windows_system_path",
         lambda: tmp_path / "System32",
     )
     (tmp_path / "System32").mkdir()
@@ -3962,7 +3958,7 @@ def test_workspace_auth_checks_report_wsl_browser_strategy(
         tool_layers=["gitforge"],
     )
 
-    checks = _workspace_auth_checks("ubuntu-gitforge", profile)
+    checks = workspaces.workspace_auth_checks("ubuntu-gitforge", profile)
     check_map = {check["check"]: check for check in checks}
 
     assert check_map["browser_strategy"]["stat"] == "OK"
@@ -3986,7 +3982,7 @@ def test_workspace_auth_checks_report_secrets_baseline(
         tool_layers=["secrets"],
     )
 
-    checks = _workspace_auth_checks("ubuntu-secrets", profile)
+    checks = workspaces.workspace_auth_checks("ubuntu-secrets", profile)
     check_map = {check["check"]: check for check in checks}
 
     assert check_map["gpg_state"]["stat"] == "WARN"
@@ -4008,7 +4004,7 @@ def test_workspace_auth_checks_warn_when_secrets_mounts_are_missing(
         tool_layers=["secrets"],
     )
 
-    checks = _workspace_auth_checks("ubuntu-secrets", profile)
+    checks = workspaces.workspace_auth_checks("ubuntu-secrets", profile)
     check_map = {check["check"]: check for check in checks}
 
     assert check_map["secrets_baseline"]["stat"] == "WARN"
@@ -4023,7 +4019,7 @@ def test_workspace_layer_command_checks_include_gitforge_commands(
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "tool_layers": {
@@ -4050,7 +4046,11 @@ def test_workspace_layer_command_checks_include_gitforge_commands(
         tool_layers=["gitforge"],
     )
 
-    assert _workspace_layer_command_checks(profile) == ["gh", "glab", "xdg-open"]
+    assert workspaces.workspace_layer_command_checks(profile) == [
+        "gh",
+        "glab",
+        "xdg-open",
+    ]
 
 
 def test_workspace_layer_command_checks_include_aws_command(
@@ -4060,7 +4060,7 @@ def test_workspace_layer_command_checks_include_aws_command(
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "tool_layers": {
@@ -4087,7 +4087,7 @@ def test_workspace_layer_command_checks_include_aws_command(
         tool_layers=["aws"],
     )
 
-    assert _workspace_layer_command_checks(profile) == ["aws"]
+    assert workspaces.workspace_layer_command_checks(profile) == ["aws"]
 
 
 def test_workspace_layer_command_checks_include_secrets_commands(
@@ -4097,7 +4097,7 @@ def test_workspace_layer_command_checks_include_secrets_commands(
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
-        "ft.cli._load_workspace_profile_manifest",
+        "ft.workspaces.load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
             {
                 "tool_layers": {
@@ -4124,7 +4124,7 @@ def test_workspace_layer_command_checks_include_secrets_commands(
         tool_layers=["secrets"],
     )
 
-    assert _workspace_layer_command_checks(profile) == ["gpg", "pass"]
+    assert workspaces.workspace_layer_command_checks(profile) == ["gpg", "pass"]
 
 
 def test_workspace_up_configures_wsl_browser_bridge(
@@ -4151,23 +4151,27 @@ def test_workspace_up_configures_wsl_browser_bridge(
     monkeypatch.setenv("WSL_DISTRO_NAME", "dev-fortress")
     monkeypatch.setenv("WSL_INTEROP", str(wsl_interop_root / "622_interop"))
     monkeypatch.setattr(
-        "ft.cli._workspace_wsl_windows_system_path",
+        "ft.workspaces.workspace_wsl_windows_system_path",
         lambda: windows_system_path,
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_wsl_interop_root",
+        "ft.workspaces.workspace_wsl_interop_root",
         lambda: wsl_interop_root,
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_wsl_init_path",
+        "ft.workspaces.workspace_wsl_init_path",
         lambda: wsl_init_path,
     )
     monkeypatch.setattr(
-        "ft.cli._ensure_workspace_host_browser_bridge",
+        "ft.workspaces.ensure_workspace_host_browser_bridge",
         lambda profile_name: browser_bridge_socket,
     )
-    monkeypatch.setattr("ft.cli._workspace_mount_plan", lambda *args, **kwargs: [])
-    monkeypatch.setattr("ft.cli._build_workspace_profile", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_mount_plan", lambda *args, **kwargs: []
+    )
+    monkeypatch.setattr(
+        "ft.workspaces.build_workspace_profile", lambda *args, **kwargs: True
+    )
 
     def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
         commands.append(command)
@@ -4201,7 +4205,7 @@ def test_workspace_up_configures_wsl_browser_bridge(
         tool_layers=["gitforge"],
     )
 
-    assert _up_workspace_profile("ubuntu-gitforge", profile) is True
+    assert workspaces.up_workspace_profile("ubuntu-gitforge", profile) is True
     run_command = commands[-1]
     assert "--volume" in run_command
     assert f"{browser_bridge_dir}:/tmp/dev-fortress-host-services" in run_command
@@ -4253,13 +4257,15 @@ def test_workspace_up_installs_selected_claude_code(
 
     commands: list[list[str]] = []
     streamed: list[list[str]] = []
-    monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_state_root", lambda: tmp_path / "state"
+    )
     monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
-        "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
+        "ft.workspaces.ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_host_checkout_mounts",
+        "ft.workspaces.workspace_host_checkout_mounts",
         lambda checkout: [(tmp_path / "repo", "/workspace/dev-container-fortress")],
     )
     monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run(commands))
@@ -4273,7 +4279,7 @@ def test_workspace_up_installs_selected_claude_code(
     profile = WorkspaceProfileDefinition(
         description="base", container_target="ubuntu", persisted_mounts=["cache"]
     )
-    assert _up_workspace_profile(
+    assert workspaces.up_workspace_profile(
         "ubuntu-base", profile, options=OptionSelection(names, "flag")
     )
 
@@ -4309,12 +4315,16 @@ def test_workspace_up_fails_when_claude_code_install_fails(
     from ft.models import WorkspaceProfileDefinition
     from ft.options import OptionSelection
 
-    monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_state_root", lambda: tmp_path / "state"
+    )
     monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
-        "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
+        "ft.workspaces.ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
-    monkeypatch.setattr("ft.cli._workspace_host_checkout_mounts", lambda checkout: [])
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_host_checkout_mounts", lambda checkout: []
+    )
     monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run([]))
     monkeypatch.setattr(
         "ft.common.run_streaming_command",
@@ -4324,7 +4334,7 @@ def test_workspace_up_fails_when_claude_code_install_fails(
     )
 
     profile = WorkspaceProfileDefinition(description="base")
-    assert not _up_workspace_profile(
+    assert not workspaces.up_workspace_profile(
         "ubuntu-base", profile, options=OptionSelection(("claude-code",), "flag")
     )
 
@@ -4346,12 +4356,16 @@ def test_workspace_up_mounts_brew_volume_and_runs_floor(
 
     commands: list[list[str]] = []
     streamed: list[list[str]] = []
-    monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_state_root", lambda: tmp_path / "state"
+    )
     monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
-        "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
+        "ft.workspaces.ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
-    monkeypatch.setattr("ft.cli._workspace_host_checkout_mounts", lambda checkout: [])
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_host_checkout_mounts", lambda checkout: []
+    )
     monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run(commands))
     monkeypatch.setattr(
         "ft.common.run_streaming_command",
@@ -4362,7 +4376,9 @@ def test_workspace_up_mounts_brew_volume_and_runs_floor(
 
     profile = WorkspaceProfileDefinition(description="base", container_target=target)
     assert (
-        _up_workspace_profile("p", profile, options=OptionSelection((), "flag"))
+        workspaces.up_workspace_profile(
+            "p", profile, options=OptionSelection((), "flag")
+        )
         is started
     )
 
@@ -4417,7 +4433,7 @@ def test_validate_workspace_profile_checks_selected_claude_code(
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
     monkeypatch.setattr(
-        "ft.cli._workspace_shell_config_resolution",
+        "ft.workspaces.workspace_shell_config_resolution",
         lambda checkout: {"available": False, "detail": "not mounted"},
     )
     shell_outputs = {
@@ -4438,7 +4454,7 @@ def test_validate_workspace_profile_checks_selected_claude_code(
 
     monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
-    report = _validate_workspace_profile(
+    report = workspaces.validate_workspace_profile(
         "ubuntu-base", WorkspaceProfileDefinition(description="base")
     )
     check_map = {check["check"]: check for check in report["checks"]}
@@ -5834,8 +5850,6 @@ def test_exec_helpers_allocate_tty_only_for_terminals(
     monkeypatch: object, stdin_is_tty: bool, expected_flags: list[str]
 ) -> None:
     """Exec helpers should request a TTY only when stdin is a terminal."""
-    from ft import cli
-
     calls: list[list[str]] = []
 
     def fake_stream(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -5845,10 +5859,10 @@ def test_exec_helpers_allocate_tty_only_for_terminals(
     monkeypatch.setattr("sys.stdin.isatty", lambda: stdin_is_tty)
     monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
     monkeypatch.setattr("ft.containers.container_exists", lambda target: True)
-    monkeypatch.setattr("ft.cli._workspace_exists", lambda profile: True)
+    monkeypatch.setattr("ft.workspaces.workspace_exists", lambda profile: True)
 
     assert containers.exec_single_container_target("ubuntu", ["true"]) == 0
-    assert cli._exec_workspace_profile("ubuntu-base", ["true"]) == 0
+    assert workspaces.exec_workspace_profile("ubuntu-base", ["true"]) == 0
 
     assert [command[2:-2] for command in calls] == [expected_flags, expected_flags]
 

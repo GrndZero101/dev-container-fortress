@@ -11,10 +11,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ft.cli import _workspace_default_shell_config_checkout
 from ft.options import DEVELOPER_MODE_OPTION, parse_option_names
 
-from ft import common, hosts
+from ft import common, hosts, workspaces
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DIR_VAR = "dev_container_fortress_shell_config_developer_dir"
@@ -53,7 +52,7 @@ def test_developer_mode_uses_the_clone_that_workspaces_mount(
     (tmp_path / "fortress").mkdir()
     (tmp_path / "shell-config").mkdir()
     monkeypatch.setattr("ft.common.repo_root", lambda: tmp_path / "fortress")
-    checkout = _workspace_default_shell_config_checkout()
+    checkout = workspaces.workspace_default_shell_config_checkout()
     assert hosts.host_option_vars((DEVELOPER_MODE_OPTION,))[DIR_VAR] == str(checkout)
 
 

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from ft.cli import _load_workspace_profile_manifest, app
+from ft.cli import app
 from ft.container_runtime import START_STEPS
 from ft.devcontainer import browser_bridge_settings, render_all
 from ft.workbench import (
@@ -30,6 +30,8 @@ from ft.workbench import (
 )
 from typer.testing import CliRunner
 
+from ft import workspaces
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO_ROOT / "examples" / "workbench" / "example.toml"
 runner = CliRunner()
@@ -45,7 +47,9 @@ def _render(definition: WorkbenchDefinition, toml_path: Path) -> dict[str, objec
     Returns:
         The parsed ``devcontainer.json``.
     """
-    files = render_workbench(definition, toml_path, _load_workspace_profile_manifest())
+    files = render_workbench(
+        definition, toml_path, workspaces.load_workspace_profile_manifest()
+    )
     path = workbench_directory(definition, toml_path) / ".devcontainer"
     return json.loads(files[path / "devcontainer.json"])
 

@@ -201,7 +201,9 @@ def test_browser_bridge_command_without_an_opener_only_makes_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With no host opener the command creates the folder and still succeeds."""
-    monkeypatch.setattr("ft.cli._workspace_host_browser_opener_command", lambda: None)
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_host_browser_opener_command", lambda: None
+    )
     folder = tmp_path / "bridge"
     result = runner.invoke(app, ["devcontainer", "browser-bridge", str(folder)])
     assert result.exit_code == 0, result.output
@@ -249,7 +251,7 @@ def test_browser_bridge_command_replaces_a_broker_from_older_code(
 ) -> None:
     """A broker whose signature lacks the current bridge version is replaced."""
     monkeypatch.setattr(
-        "ft.cli._workspace_host_browser_opener_command", lambda: ["true"]
+        "ft.workspaces.workspace_host_browser_opener_command", lambda: ["true"]
     )
     folder = tmp_path / "bridge"
     folder.mkdir()
