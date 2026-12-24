@@ -273,7 +273,8 @@ read it too.
 
 First decide where the repository password lives. It **must not live only in
 `pass`**: on a new machine you need it before `pass` works. Keep it in 1Password
-or on paper.
+or on paper with your
+[offline copy](#keep-an-offline-copy).
 
 Point `rustic` at the repository, in the shell that you use for the backup or
 restore. Use a different disk, a NAS mount, or a synced folder, not the disk
@@ -372,6 +373,67 @@ A backup you have never restored is a guess: run this once in `ubuntu-secrets`
 before you rely on it.
 
 See [Backup and Restore](../design/backup-restore.md) for the wider design.
+
+## Recovery and Hardware Tokens
+
+### What Each Loss Costs
+
+| You lose | You can still |
+| --- | --- |
+| The machine | Restore from the `rustic` repository, with its password |
+| The repository password | Back up again from a machine that still has the keys. The old repository cannot be opened |
+| The GPG passphrase | Nothing with that key: neither the machine nor the backup can use it. Revoke it and start again |
+| The GPG secret key and every backup | Nothing in the password store: every entry is encrypted to that key |
+| Control of the key (stolen, copied) | Revoke it, make a new key, and re-encrypt with `pass init <new-key-id>`. Then change the passwords themselves, because old copies of the store still open with the old key |
+
+### Keep an Offline Copy
+
+Keep one copy that no online account and no single disk failure can take from
+you: a USB stick in a safe place, holding a copy of the `rustic` repository.
+Write down, on paper and apart from the stick:
+
+- the repository password
+- the GPG passphrase
+- the key fingerprint, from `gpg --list-secret-keys --keyid-format LONG`
+- where the password store's Git remote is, if it has one
+
+Refresh the stick when you add or extend a key, and check it when you do:
+
+```zsh
+rustic --repository /path/to/usb/secrets check --read-data
+```
+
+GnuPG writes a revocation certificate for each new key into
+`openpgp-revocs.d`, and the backup includes it. Anyone who has that file can
+revoke your key, so treat it like the key.
+
+### Move to Another Machine
+
+Use the [restore steps](#onto-a-host) rather than copying `~/.gnupg`: agent
+sockets, locks, and file formats do not always survive a copy between systems.
+Both machines then hold the same key. To retire the old one, check `pass show`
+on the new machine first, then delete the key on the old machine with
+`gpg --delete-secret-keys <key-id>`.
+
+### Hardware Tokens
+
+Dev Fortress does not provision a YubiKey or any other token, and has not been
+tested with one. If you use one, expect this:
+
+- **Back up before you move a key.** GnuPG's `keytocard` moves the key: after
+  you save, the disk holds only a pointer to the token. A key cannot be read
+  back out of the token, so without an earlier backup a lost token means a lost
+  key.
+- **A backup made afterwards holds no usable secret key.** Keep the snapshot
+  from before the move, and note its ID with your offline copy.
+- **Keep a second token,** loaded from the same backup, if you cannot wait for
+  a replacement.
+- **Containers do not see the token.** Workspaces and workbenches pass through
+  no USB device and no GPG agent, so use a token-held key on the host. In a
+  container, use a separate subkey, or `op` in a workbench.
+- **SSH keys are a different path.** A workbench can use the host's SSH agent,
+  so an SSH key that lives on a token can work there: the host's agent asks for
+  the touch. See the [workbench guide](workbench-usage.md).
 
 ## Commit Signing
 
