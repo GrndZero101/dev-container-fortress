@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 import typer
 from ft.cli import (
-    TEST_FLEET_NAME,
     _build_workspace_profile,
     _deploy_rsync_command,
     _effective_install_root,
@@ -42,7 +41,7 @@ from ft.models import (
 from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
 
-from ft import common, containers, hosts, ssh
+from ft import common, containers, hosts, infra, ssh
 
 runner = CliRunner()
 
@@ -721,7 +720,7 @@ def test_infra_aws_disposable_ubuntu_apply_auto_imports_target(
         }
 
     monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli._import_terraform_host_targets", fake_import)
+    monkeypatch.setattr("ft.infra.import_terraform_host_targets", fake_import)
 
     result = runner.invoke(
         app,
@@ -777,16 +776,16 @@ def test_infra_aws_test_fleet_apply_targets_the_fleet_stack(
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr("ft.hosts.ensure_managed_ssh_public_key_for_name", fake_key)
     monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli._import_terraform_host_targets", fake_import)
+    monkeypatch.setattr("ft.infra.import_terraform_host_targets", fake_import)
     prune_calls: list[set[str]] = []
     monkeypatch.setattr(
-        "ft.cli._terraform_host_target_manifest",
+        "ft.infra.terraform_host_target_manifest",
         lambda terraform_dir_arg: HostTargetManifest.model_validate(
             tomllib.loads(_fleet_target_block("dev-fortress-fleet-alpine-324-arm64"))
         ),
     )
     monkeypatch.setattr(
-        "ft.cli._prune_test_fleet_targets",
+        "ft.infra.prune_test_fleet_targets",
         lambda config_path, keep: prune_calls.append(keep) or [],
     )
 
@@ -811,7 +810,7 @@ def test_infra_aws_test_fleet_set_is_saved_for_later_runs(
 ) -> None:
     """--set should persist the fleet set in the fleet's auto tfvars file."""
     calls: list[list[str]] = []
-    monkeypatch.setattr("ft.cli._default_test_fleet_terraform_dir", lambda: tmp_path)
+    monkeypatch.setattr("ft.infra.default_test_fleet_terraform_dir", lambda: tmp_path)
     monkeypatch.setattr(
         "ft.cli.infra_aws_disposable_ubuntu_plan",
         lambda **kwargs: calls.append([str(kwargs["terraform_dir"])]),
@@ -901,8 +900,10 @@ def test_test_fleet_seed_names_the_shared_fleet_key() -> None:
     )
 
     targets = manifest.by_name()
-    assert TEST_FLEET_NAME in targets
-    assert targets[TEST_FLEET_NAME].resolved_ssh_key_name() == TEST_FLEET_NAME
+    assert infra.TEST_FLEET_NAME in targets
+    assert (
+        targets[infra.TEST_FLEET_NAME].resolved_ssh_key_name() == infra.TEST_FLEET_NAME
+    )
 
 
 def test_host_import_terraform_imports_every_fleet_host(
@@ -980,7 +981,7 @@ def test_infra_aws_disposable_ubuntu_capacity_select_wraps_stack_script(
 
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
+        "ft.infra.default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
     )
 
@@ -1050,7 +1051,7 @@ def test_capacity_select_without_selection_options_does_not_update_last(
 
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
+        "ft.infra.default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
     )
 
@@ -1092,7 +1093,7 @@ def test_capacity_select_saves_named_preset(
 
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
+        "ft.infra.default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
     )
 
@@ -1188,7 +1189,7 @@ def test_capacity_select_loads_preset_and_applies_cli_overrides(
 
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
+        "ft.infra.default_disposable_ubuntu_capacity_presets_dir",
         lambda: presets_dir,
     )
 
@@ -1269,7 +1270,7 @@ def test_capacity_select_last_loads_last_preset(
 
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
+        "ft.infra.default_disposable_ubuntu_capacity_presets_dir",
         lambda: presets_dir,
     )
 
