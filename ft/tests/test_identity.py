@@ -108,9 +108,9 @@ def test_identity_keeps_existing_identity_without_explicit_values(
 ) -> None:
     """An existing identity is kept and never prompted for again."""
     git_home.write_text("[user]\n\tname = Kept\n\temail = kept@example.com\n")
-    monkeypatch.setattr(cli, "_stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("ft.common.stdin_is_interactive", lambda: True)
     monkeypatch.setattr(
-        cli, "_prompt_identity_field", lambda *_: pytest.fail("should not prompt")
+        "ft.cli._prompt_identity_field", lambda *_: pytest.fail("should not prompt")
     )
 
     result = runner.invoke(app, ["identity"])
@@ -135,7 +135,7 @@ def test_identity_prompts_for_missing_fields_on_a_terminal(
 ) -> None:
     """A terminal run prompts only for the missing fields."""
     git_home.write_text("[user]\n\tname = Ada\n")
-    monkeypatch.setattr(cli, "_stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("ft.common.stdin_is_interactive", lambda: True)
 
     result = runner.invoke(app, ["identity"], input="not-an-email\nada@example.com\n")
 

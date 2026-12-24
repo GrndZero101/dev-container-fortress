@@ -44,8 +44,10 @@ def test_doctor_json_matches_the_typed_shape(
     next_step: str,
 ) -> None:
     """The printed JSON is exactly a DoctorReport, and success sets the exit code."""
-    monkeypatch.setattr("ft.cli._docker_available", lambda: (docker, "detail"))
-    monkeypatch.setattr("ft.cli._run_command", lambda _: _completed(0 if image else 1))
+    monkeypatch.setattr("ft.common.docker_available", lambda: (docker, "detail"))
+    monkeypatch.setattr(
+        "ft.common.run_command", lambda _: _completed(0 if image else 1)
+    )
     monkeypatch.setattr("ft.cli._container_status_value", lambda _: container)
 
     result = runner.invoke(app, ["doctor", "--json", "ubuntu"])
@@ -113,7 +115,7 @@ def test_validate_json_matches_the_typed_shape(
             return False, ""
         return True, "/usr/bin/tool"
 
-    monkeypatch.setattr("ft.cli._run_command", lambda _: _completed())
+    monkeypatch.setattr("ft.common.run_command", lambda _: _completed())
     monkeypatch.setattr("ft.cli._shell_text", fake_shell)
 
     result = runner.invoke(app, ["container", "validate", "--json", "ubuntu"])
@@ -131,7 +133,7 @@ def test_validate_json_reports_a_missing_container(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A container that is not there fails with a single, typed check."""
-    monkeypatch.setattr("ft.cli._run_command", lambda _: _completed(1))
+    monkeypatch.setattr("ft.common.run_command", lambda _: _completed(1))
     result = runner.invoke(app, ["container", "validate", "--json", "all"])
     assert result.exit_code == 1
     summary = ContainerValidationSummary.model_validate_json(result.stdout)

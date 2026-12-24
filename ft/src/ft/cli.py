@@ -21,12 +21,11 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.console import Console
 from rich.live import Live
 from rich.markup import escape
 from rich.table import Table
 
-from ft import browser_bridge
+from ft import browser_bridge, common
 from ft.container_runtime import (
     HOMEBREW_PREFIX,
     OPTION_ENV,
@@ -240,18 +239,11 @@ app.add_typer(devcontainer_app, name="devcontainer")
 app.add_typer(workbench_app, name="workbench")
 app.add_typer(completion_app, name="completion")
 
-console = Console()
-# Identity output echoes user-supplied values, so it skips Rich's auto-highlighting.
-identity_console = Console(highlight=False)
 SUPPORTED_SHELL_CONFIG_SOURCES = ("github", "local")
 # `host` converges the full workstation; `workspace` stops at the bootstrap
 # floor plus Docker, for a thin host that runs a daily-driver workspace.
 HOST_BOOTSTRAP_MODES = ("host", "workspace")
 DEFAULT_DEPLOY_WORKSPACE_PARENT = "~/workspaces/tboss"
-DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL = (
-    "https://github.com/GrndZero101/dev-container-fortress.git"
-)
-DEFAULT_SHELL_CONFIG_REPO_URL = "https://github.com/GrndZero101/shell-config.git"
 DEFAULT_DEPLOY_REMOTE_ROOT = DEFAULT_DEPLOY_WORKSPACE_PARENT
 DEPLOY_RSYNC_EXCLUDES = (
     ".git",
@@ -284,7 +276,7 @@ WORKSPACE_TOOLCHAIN_CHECKS = (
 def root_callback(context: typer.Context) -> None:
     """Render root help and grouped commands when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -292,7 +284,7 @@ def root_callback(context: typer.Context) -> None:
 def tool_callback(context: typer.Context) -> None:
     """Render tool-group help when no tool subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -300,7 +292,7 @@ def tool_callback(context: typer.Context) -> None:
 def container_callback(context: typer.Context) -> None:
     """Render container-group help when no container subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -308,7 +300,7 @@ def container_callback(context: typer.Context) -> None:
 def host_callback(context: typer.Context) -> None:
     """Render host-group help when no host subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -316,7 +308,7 @@ def host_callback(context: typer.Context) -> None:
 def host_secrets_callback(context: typer.Context) -> None:
     """Render host-secrets help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -324,7 +316,7 @@ def host_secrets_callback(context: typer.Context) -> None:
 def workspace_callback(context: typer.Context) -> None:
     """Render workspace-group help when no workspace subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -332,7 +324,7 @@ def workspace_callback(context: typer.Context) -> None:
 def workspace_auth_callback(context: typer.Context) -> None:
     """Render workspace-auth help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -340,7 +332,7 @@ def workspace_auth_callback(context: typer.Context) -> None:
 def workspace_secrets_callback(context: typer.Context) -> None:
     """Render workspace-secrets help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -348,7 +340,7 @@ def workspace_secrets_callback(context: typer.Context) -> None:
 def infra_callback(context: typer.Context) -> None:
     """Render infra-group help when no infra subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -356,7 +348,7 @@ def infra_callback(context: typer.Context) -> None:
 def deploy_callback(context: typer.Context) -> None:
     """Render deploy-group help when no deploy subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -364,7 +356,7 @@ def deploy_callback(context: typer.Context) -> None:
 def aws_disposable_ubuntu_callback(context: typer.Context) -> None:
     """Render disposable-Ubuntu infra help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -372,7 +364,7 @@ def aws_disposable_ubuntu_callback(context: typer.Context) -> None:
 def aws_test_fleet_callback(context: typer.Context) -> None:
     """Render test-fleet infra help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -380,7 +372,7 @@ def aws_test_fleet_callback(context: typer.Context) -> None:
 def aws_disposable_ubuntu_capacity_callback(context: typer.Context) -> None:
     """Render disposable-Ubuntu capacity help when no subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
 
 
@@ -388,15 +380,8 @@ def aws_disposable_ubuntu_capacity_callback(context: typer.Context) -> None:
 def completion_callback(context: typer.Context) -> None:
     """Render completion-group help when no completion subcommand is passed."""
     if context.invoked_subcommand is None:
-        console.print(context.get_help())
+        common.console.print(context.get_help())
         raise typer.Exit()
-
-
-def _is_writable_directory(path: Path) -> bool:
-    """Return whether the directory exists or can be created by the current user."""
-    if path.exists():
-        return os.access(path, os.W_OK)
-    return os.access(path.parent, os.W_OK)
 
 
 def _default_user_install_root() -> Path:
@@ -411,7 +396,7 @@ def _effective_install_root(
     """Return the install root to use for the current execution context."""
     if override_install_root is not None:
         return override_install_root
-    if _is_writable_directory(tool_install_root):
+    if common.is_writable_directory(tool_install_root):
         return tool_install_root
     return _default_user_install_root()
 
@@ -482,7 +467,7 @@ def _render_plan(
     if plan.integrity.signature_url:
         table.add_row("signature", plan.integrity.signature_url)
 
-    console.print(table)
+    common.console.print(table)
 
 
 def _container_name_for_target(target: str) -> str:
@@ -520,7 +505,7 @@ def _container_host_ssh_public_key_path(target: str) -> Path | None:
     if host_target_name is None:
         return None
     return (
-        _dev_fortress_state_root()
+        common.dev_fortress_state_root()
         / "ssh"
         / host_target_name
         / f"{_managed_ssh_key_basename()}.pub"
@@ -543,7 +528,7 @@ def _require_supported_container_architecture(target: str) -> bool:
         return True
 
     supported = ", ".join(container_target.architectures)
-    console.print(
+    common.console.print(
         f"[red]unsupported architecture for {target}:[/red] {architecture} "
         f"(supported: {supported}). Use another container target on this host."
     )
@@ -552,17 +537,12 @@ def _require_supported_container_architecture(target: str) -> bool:
 
 def _dockerfile_for_target(target: str) -> Path:
     """Return the repo-local Dockerfile path for one known target."""
-    return _repo_root() / "containers" / target / "Dockerfile"
+    return common.repo_root() / "containers" / target / "Dockerfile"
 
 
 def _image_tag_for_target(target: str) -> str:
     """Return the deterministic local image tag for one target."""
     return f"dev-container-fortress:{target}-test"
-
-
-def _repo_root() -> Path:
-    """Return the repository root that contains the ft package directory."""
-    return Path(__file__).resolve().parents[3]
 
 
 def _managed_ssh_key_basename() -> str:
@@ -590,7 +570,7 @@ def _completion_output_path(shell_name: str, *, command_name: str = "ft") -> Pat
 
 def _default_shell_config_stage_dir() -> Path:
     """Return the repo-local staging directory used for local shell-config builds."""
-    return _repo_root() / ".local" / "sources" / "shell-config"
+    return common.repo_root() / ".local" / "sources" / "shell-config"
 
 
 def _require_supported_shell_config_source(source: str) -> str:
@@ -620,7 +600,7 @@ def _relative_build_context_path(path: Path) -> str:
         typer.BadParameter: If the path is outside the repo's ``.local/``.
     """
     resolved_path = path.resolve()
-    build_inputs_root = (_repo_root() / ".local").resolve()
+    build_inputs_root = (common.repo_root() / ".local").resolve()
     try:
         resolved_path.relative_to(build_inputs_root)
     except ValueError as error:
@@ -630,7 +610,7 @@ def _relative_build_context_path(path: Path) -> str:
             "input path that .dockerignore admits",
             param_hint="--shell-config-local-dir",
         ) from error
-    return resolved_path.relative_to(_repo_root().resolve()).as_posix()
+    return resolved_path.relative_to(common.repo_root().resolve()).as_posix()
 
 
 def _stage_local_shell_config(source_path: Path, destination_path: Path) -> Path:
@@ -732,25 +712,17 @@ def _default_host_config_path() -> Path:
 
 def _example_host_config_path() -> Path:
     """Return the repo-local example host-target manifest path."""
-    return _repo_root() / "ft" / "targets" / "hosts.example.toml"
-
-
-def _dev_fortress_state_root() -> Path:
-    """Return the XDG-aligned Dev Fortress state root."""
-    xdg_state_home = Path(
-        os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")
-    )
-    return xdg_state_home / "dev-container-fortress"
+    return common.repo_root() / "ft" / "targets" / "hosts.example.toml"
 
 
 def _workspace_profile_manifest_path() -> Path:
     """Return the repo-local workspace-profile manifest path."""
-    return _repo_root() / "ft" / "workspaces" / "profiles.toml"
+    return common.repo_root() / "ft" / "workspaces" / "profiles.toml"
 
 
 def _workspace_state_root() -> Path:
     """Return the XDG-aligned state root for workspace containers."""
-    return _dev_fortress_state_root() / "workspaces"
+    return common.dev_fortress_state_root() / "workspaces"
 
 
 def _load_workspace_profile_manifest() -> WorkspaceProfileManifest:
@@ -824,7 +796,7 @@ def _workspace_image_tag(profile_name: str) -> str:
 
 def _workspace_default_shell_config_checkout() -> Path | None:
     """Return the default sibling shell-config checkout path when present."""
-    candidate = _repo_root().parent / "shell-config"
+    candidate = common.repo_root().parent / "shell-config"
     return candidate if candidate.is_dir() else None
 
 
@@ -901,21 +873,6 @@ def _workspace_persisted_container_path(mount_name: str) -> str:
     return PERSISTED_MOUNT_PATHS[mount_name]
 
 
-def _host_proc_version_text() -> str:
-    """Return the host kernel version text when readable."""
-    try:
-        return Path("/proc/version").read_text(encoding="utf-8")
-    except OSError:
-        return ""
-
-
-def _host_runs_under_wsl() -> bool:
-    """Return whether the current host runtime appears to be WSL-backed."""
-    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
-        return True
-    return "microsoft" in _host_proc_version_text().lower()
-
-
 def _workspace_wsl_windows_system_path() -> Path:
     """Return the host-side Windows System32 path used for WSL browser interop."""
     return Path("/mnt/c/Windows/System32")
@@ -956,7 +913,7 @@ def _workspace_host_browser_opener_command() -> list[str] | None:
     override = os.environ.get("DEV_FORTRESS_HOST_BROWSER_OPENER")
     if override:
         return shlex.split(override)
-    if _host_runs_under_wsl() and shutil.which("wslview"):
+    if common.host_runs_under_wsl() and shutil.which("wslview"):
         return ["wslview"]
     browser = os.environ.get("BROWSER")
     if browser:
@@ -1034,7 +991,7 @@ def _ensure_host_browser_bridge(bridge_dir: Path) -> Path | None:
     ]
     process = subprocess.Popen(
         command,
-        cwd=str(_repo_root() / "ft"),
+        cwd=str(common.repo_root() / "ft"),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -1057,7 +1014,7 @@ def _workspace_host_checkout_mounts(
 ) -> list[tuple[Path, str]]:
     """Return required and optional host checkout mounts for one workspace."""
     mounts: list[tuple[Path, str]] = [
-        (_repo_root(), "/workspace/dev-container-fortress"),
+        (common.repo_root(), "/workspace/dev-container-fortress"),
     ]
     resolved_shell_config = _workspace_runtime_shell_config_checkout(
         shell_config_checkout
@@ -1229,7 +1186,7 @@ def _workspace_auth_checks(
             ),
         )
 
-    if _host_runs_under_wsl():
+    if common.host_runs_under_wsl():
         windows_system_path = _workspace_wsl_windows_system_path()
         if windows_system_path.is_dir():
             add_check(
@@ -1377,15 +1334,15 @@ def _build_workspace_auth_doctor_report(
 
 def _render_workspace_auth_doctor_report(report: dict[str, object]) -> None:
     """Render one workspace auth-doctor report in the standard human-readable format."""
-    console.print("[bold]workspace auth checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]workspace auth checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report["checks"]:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=str(check["stat"]),
             check=str(check["check"]),
             detail=str(check["detail"]),
         )
-    console.print(f"next: {report['next_step']}")
+    common.console.print(f"next: {report['next_step']}")
 
 
 def _run_workspace_auth_doctor(
@@ -1397,7 +1354,7 @@ def _run_workspace_auth_doctor(
     """Render an auth-handoff report for one workspace profile."""
     report = _build_workspace_auth_doctor_report(profile_name, profile)
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
         _render_workspace_auth_doctor_report(report)
     return bool(report["success"])
@@ -1415,7 +1372,9 @@ def _validate_workspace_auth_runtime(
     def add_result(*, stat: str, check: str, detail: str) -> None:
         checks.append({"stat": stat, "check": check, "detail": detail})
 
-    inspect_result = _run_command(["docker", "container", "inspect", container_name])
+    inspect_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if inspect_result.returncode != 0:
         add_result(
             stat="FAIL",
@@ -1455,7 +1414,7 @@ def _validate_workspace_auth_runtime(
 
     for check_name, command in runtime_checks:
         ok, output = _shell_text(container_name, command)
-        normalized_output = _last_non_empty_line(output)
+        normalized_output = common.last_non_empty_line(output)
         if check_name == "browser_helper":
             passed = ok and normalized_output == "ready"
             if passed:
@@ -1499,7 +1458,7 @@ def _validate_workspace_auth_runtime(
 
     for command_name in _workspace_layer_command_checks(profile):
         ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
-        normalized_output = _last_non_empty_line(output)
+        normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok else "FAIL",
             check=f"{command_name}_command",
@@ -1519,7 +1478,7 @@ def _validate_workspace_auth_runtime(
             ),
         ):
             ok, output = _shell_text(container_name, command)
-            normalized_output = _last_non_empty_line(output)
+            normalized_output = common.last_non_empty_line(output)
             add_result(
                 stat="OK" if ok and normalized_output == "logged-in" else "INFO",
                 check=check_name,
@@ -1555,7 +1514,7 @@ def _validate_workspace_auth_runtime(
             ),
         ):
             ok, output = _shell_text(container_name, command)
-            normalized_output = _last_non_empty_line(output)
+            normalized_output = common.last_non_empty_line(output)
             add_result(
                 stat="OK" if ok and normalized_output == expected else "INFO",
                 check=check_name,
@@ -1579,7 +1538,7 @@ def _validate_workspace_auth_runtime(
                 "then print -r -- configured; else print -r -- missing; fi"
             ),
         )
-        normalized_output = _last_non_empty_line(output)
+        normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok and normalized_output == "configured" else "INFO",
             check="azure_state",
@@ -1743,7 +1702,7 @@ def _init_test_workspace_secrets(
     add_result(
         stat="OK" if ok else "FAIL",
         check="init_test",
-        detail=_last_non_empty_line(output) or output or "bootstrap failed",
+        detail=common.last_non_empty_line(output) or output or "bootstrap failed",
     )
     if not ok:
         return {
@@ -1790,7 +1749,9 @@ def _validate_workspace_profile(
     def add_result(*, stat: str, check: str, detail: str) -> None:
         checks.append({"stat": stat, "check": check, "detail": detail})
 
-    inspect_result = _run_command(["docker", "container", "inspect", container_name])
+    inspect_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if inspect_result.returncode != 0:
         add_result(
             stat="FAIL",
@@ -1846,7 +1807,7 @@ def _validate_workspace_profile(
             passed = f":{expected}:" in f":{output}:"
             detail = expected if passed else f"missing {expected}"
         else:
-            normalized_output = _last_non_empty_line(output)
+            normalized_output = common.last_non_empty_line(output)
             passed = normalized_output == expected
             detail = (
                 normalized_output
@@ -1865,13 +1826,15 @@ def _validate_workspace_profile(
         add_result(
             stat="OK" if ok else "FAIL",
             check=check_name,
-            detail=_last_non_empty_line(output) if ok else output or "command failed",
+            detail=common.last_non_empty_line(output)
+            if ok
+            else output or "command failed",
         )
         success = success and ok
 
     for command_name in _workspace_layer_command_checks(profile):
         ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
-        normalized_output = _last_non_empty_line(output)
+        normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok else "FAIL",
             check=command_name,
@@ -1881,12 +1844,14 @@ def _validate_workspace_profile(
 
     # `ft workspace up` records the options it installed in the container.
     _, output = _shell_text(container_name, f'print -r -- "${{{OPTIONS_ENV}:-}}"')
-    if "claude-code" in _last_non_empty_line(output).split(","):
+    if "claude-code" in common.last_non_empty_line(output).split(","):
         ok, output = _shell_text(container_name, "claude --version")
         add_result(
             stat="OK" if ok else "FAIL",
             check="claude_code",
-            detail=_last_non_empty_line(output) if ok else output or "command failed",
+            detail=common.last_non_empty_line(output)
+            if ok
+            else output or "command failed",
         )
         success = success and ok
 
@@ -1900,7 +1865,7 @@ def _validate_workspace_profile(
 
 def _workspace_status_value(profile_name: str) -> str:
     """Return the current Docker status value for one managed workspace container."""
-    result = _run_command(
+    result = common.run_command(
         [
             "docker",
             "inspect",
@@ -1916,7 +1881,7 @@ def _workspace_status_value(profile_name: str) -> str:
 
 def _workspace_exists(profile_name: str) -> bool:
     """Return whether the managed workspace container currently exists."""
-    result = _run_command(
+    result = common.run_command(
         ["docker", "container", "inspect", _workspace_container_name(profile_name)]
     )
     return result.returncode == 0
@@ -1942,7 +1907,7 @@ def _render_workspace_status(profile_names: list[str]) -> None:
             _workspace_status_value(profile_name),
         )
 
-    console.print(table)
+    common.console.print(table)
 
 
 def _configured_host_config_path(config_path: Path | None) -> Path:
@@ -2009,16 +1974,6 @@ def _load_optional_host_target_manifest(
     return resolved_path, HostTargetManifest.model_validate(manifest_data)
 
 
-def _toml_quote(value: str) -> str:
-    """Return one TOML-safe quoted string."""
-    return json.dumps(value)
-
-
-def _toml_inline_list(values: list[str]) -> str:
-    """Render one simple TOML inline string list."""
-    return "[" + ", ".join(_toml_quote(value) for value in values) + "]"
-
-
 def _host_target_manifest_toml(manifest: HostTargetManifest) -> str:
     """Render a host-target manifest in a small deterministic TOML shape."""
     lines: list[str] = []
@@ -2026,26 +1981,26 @@ def _host_target_manifest_toml(manifest: HostTargetManifest) -> str:
         if index > 0:
             lines.append("")
         lines.append("[[targets]]")
-        lines.append(f"name = {_toml_quote(target.name)}")
-        lines.append(f"kind = {_toml_quote(target.kind)}")
+        lines.append(f"name = {common.toml_quote(target.name)}")
+        lines.append(f"kind = {common.toml_quote(target.kind)}")
         if target.connection != "ssh":
-            lines.append(f"connection = {_toml_quote(target.connection)}")
+            lines.append(f"connection = {common.toml_quote(target.connection)}")
         if target.host is not None:
-            lines.append(f"host = {_toml_quote(target.host)}")
+            lines.append(f"host = {common.toml_quote(target.host)}")
         if target.user is not None:
-            lines.append(f"user = {_toml_quote(target.user)}")
+            lines.append(f"user = {common.toml_quote(target.user)}")
         if target.port != 22:
             lines.append(f"port = {target.port}")
         if target.auth_method != "ssh_key":
-            lines.append(f"auth_method = {_toml_quote(target.auth_method)}")
+            lines.append(f"auth_method = {common.toml_quote(target.auth_method)}")
         if target.ssh_key_name is not None:
-            lines.append(f"ssh_key_name = {_toml_quote(target.ssh_key_name)}")
+            lines.append(f"ssh_key_name = {common.toml_quote(target.ssh_key_name)}")
         if target.ansible_python_interpreter is not None:
             lines.append(
                 "ansible_python_interpreter = "
-                f"{_toml_quote(target.ansible_python_interpreter)}"
+                f"{common.toml_quote(target.ansible_python_interpreter)}"
             )
-        lines.append(f"tags = {_toml_inline_list(target.tags)}")
+        lines.append(f"tags = {common.toml_inline_list(target.tags)}")
     lines.append("")
     return "\n".join(lines)
 
@@ -2067,7 +2022,7 @@ def _upsert_host_targets(
 
 def _default_disposable_ubuntu_terraform_dir() -> Path:
     """Return the repo-local Terraform directory for the disposable Ubuntu host."""
-    return _repo_root() / "infra" / "aws-disposable-ubuntu"
+    return common.repo_root() / "infra" / "aws-disposable-ubuntu"
 
 
 def _default_disposable_ubuntu_seed_config_path() -> Path:
@@ -2077,7 +2032,7 @@ def _default_disposable_ubuntu_seed_config_path() -> Path:
 
 def _default_test_fleet_terraform_dir() -> Path:
     """Return the repo-local Terraform directory for the EC2 test fleet."""
-    return _repo_root() / "infra" / "aws-test-fleet"
+    return common.repo_root() / "infra" / "aws-test-fleet"
 
 
 def _default_test_fleet_seed_config_path() -> Path:
@@ -2103,7 +2058,7 @@ def _save_test_fleet_set(fleet_set: str | None) -> None:
     tfvars_path.write_text(
         json.dumps({"fleet_set": fleet_set}, indent=2) + "\n", encoding="utf-8"
     )
-    console.print(f"fleet set: {fleet_set} (saved to {tfvars_path.name})")
+    common.console.print(f"fleet set: {fleet_set} (saved to {tfvars_path.name})")
 
 
 def _default_disposable_ubuntu_capacity_tfvars_path() -> Path:
@@ -2263,15 +2218,15 @@ def _terraform_output_payload(terraform_dir: Path) -> dict[str, object]:
             param_hint="--terraform-dir",
         )
 
-    result = _run_command(
+    result = common.run_command(
         ["terraform", "-chdir=" + str(terraform_dir), "output", "-json"]
     )
     if result.returncode != 0:
         detail = (
-            _last_non_empty_line(result.stderr or result.stdout)
+            common.last_non_empty_line(result.stderr or result.stdout)
             or "terraform output -json failed"
         )
-        console.print(detail)
+        common.console.print(detail)
         raise typer.Exit(code=1)
     try:
         payload = json.loads(result.stdout)
@@ -2356,11 +2311,6 @@ def _resolve_host_targets(
     )
 
 
-def _interactive_terminal() -> bool:
-    """Return whether stdin and stdout are both attached to a terminal."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
-
-
 def _resolve_bootstrap_options(explicit: list[str] | None) -> OptionSelection:
     """Resolve optional bootstrap components, reporting bad input as a CLI error.
 
@@ -2424,7 +2374,7 @@ def _interactive_multi_select(
     Raises:
         typer.BadParameter: Without an interactive terminal or prompt-toolkit.
     """
-    if not _interactive_terminal():
+    if not common.interactive_terminal():
         raise typer.BadParameter(
             "--interactive requires an interactive terminal",
             param_hint="--interactive",
@@ -2659,7 +2609,7 @@ def _host_ssh_private_key_path(target: HostTargetDefinition) -> Path | None:
     if target.connection != "ssh" or target.auth_method != "ssh_key":
         return None
     return (
-        _dev_fortress_state_root()
+        common.dev_fortress_state_root()
         / "ssh"
         / target.resolved_ssh_key_name()
         / _managed_ssh_key_basename()
@@ -2716,7 +2666,7 @@ def _windows_userprofile_from_interop() -> str | None:
         except OSError:
             continue
         if result.returncode == 0:
-            output = _last_non_empty_line(result.stdout)
+            output = common.last_non_empty_line(result.stdout)
             if output:
                 return output
     return None
@@ -2924,7 +2874,7 @@ def _run_disposable_ubuntu_terraform(
 ) -> int:
     """Run one Terraform command for the disposable Ubuntu stack."""
     if shutil.which("terraform") is None:
-        console.print("terraform not found in PATH")
+        common.console.print("terraform not found in PATH")
         raise typer.Exit(code=1)
     if not terraform_dir.is_dir():
         raise typer.BadParameter(
@@ -2937,14 +2887,14 @@ def _run_disposable_ubuntu_terraform(
         seed_config_path=seed_config_path,
     )
     command = ["terraform", "-chdir=" + str(terraform_dir), *terraform_args]
-    return _run_streaming_command(command, env=env).returncode
+    return common.run_streaming_command(command, env=env).returncode
 
 
 def _host_known_hosts_path(target: HostTargetDefinition) -> Path | None:
     """Return the managed known-hosts path for one SSH host target."""
     if target.connection != "ssh":
         return None
-    return _dev_fortress_state_root() / "known_hosts" / target.name
+    return common.dev_fortress_state_root() / "known_hosts" / target.name
 
 
 def _uses_managed_known_hosts(target: HostTargetDefinition) -> bool:
@@ -2960,14 +2910,14 @@ def _refresh_managed_known_host(target: HostTargetDefinition) -> Path | None:
     if not _uses_managed_known_hosts(target):
         return known_hosts_path
     if shutil.which("ssh-keyscan") is None:
-        console.print("ssh-keyscan not found in PATH")
+        common.console.print("ssh-keyscan not found in PATH")
         raise typer.Exit(code=1)
 
     known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(PermissionError):
         known_hosts_path.parent.chmod(0o700)
 
-    result = _run_command(
+    result = common.run_command(
         [
             "ssh-keyscan",
             "-p",
@@ -2977,9 +2927,10 @@ def _refresh_managed_known_host(target: HostTargetDefinition) -> Path | None:
     )
     if result.returncode != 0 or not (result.stdout or "").strip():
         detail = (
-            _last_non_empty_line(result.stderr or result.stdout) or "ssh-keyscan failed"
+            common.last_non_empty_line(result.stderr or result.stdout)
+            or "ssh-keyscan failed"
         )
-        console.print(detail)
+        common.console.print(detail)
         raise typer.Exit(code=1)
 
     known_hosts_path.write_text(result.stdout, encoding="utf-8")
@@ -3004,15 +2955,17 @@ def _host_ssh_command(target: HostTargetDefinition) -> list[str]:
             param_hint="target",
         )
     if shutil.which("ssh") is None:
-        console.print("ssh not found in PATH")
+        common.console.print("ssh not found in PATH")
         raise typer.Exit(code=1)
 
     private_key_path = _host_ssh_private_key_path(target)
     if target.auth_method == "ssh_key" and (
         private_key_path is None or not private_key_path.is_file()
     ):
-        console.print(f"missing managed ssh key for {target.name}: {private_key_path}")
-        console.print(
+        common.console.print(
+            f"missing managed ssh key for {target.name}: {private_key_path}"
+        )
+        common.console.print(
             "Run `ft host ssh-key <target>` or rerun with a workflow that "
             "ensures managed keys first."
         )
@@ -3061,13 +3014,6 @@ def _remote_deploy_path(remote_root: str, checkout_name: str) -> str:
             param_hint="--remote-root",
         )
     return f"{normalized_root}/{checkout_name}"
-
-
-def _remote_shell_quote(path: str) -> str:
-    """Quote one remote shell path while preserving a leading ``~/``."""
-    if path.startswith("~/"):
-        return "~/" + shlex.quote(path[2:])
-    return shlex.quote(path)
 
 
 def _deploy_target_remote(target: HostTargetDefinition) -> str:
@@ -3125,8 +3071,8 @@ def _run_deploy_remote_command(
         shell_command,
     ]
     if quiet:
-        return _run_command(command).returncode
-    return _run_streaming_command(command).returncode
+        return common.run_command(command).returncode
+    return common.run_streaming_command(command).returncode
 
 
 def _deploy_shell_config_checkout(
@@ -3156,7 +3102,7 @@ def _deploy_clone_or_update_snippet(
     remote_path: str,
 ) -> str:
     """Return a remote shell snippet that clones or updates one checkout."""
-    quoted_path = _remote_shell_quote(remote_path)
+    quoted_path = common.remote_shell_quote(remote_path)
     quoted_url = shlex.quote(repo_url)
     quoted_branch = shlex.quote(branch)
     return (
@@ -3188,12 +3134,14 @@ def _init_deploy_checkouts(
             param_hint="target",
         )
     if not _ensure_host_target_runtime_ready(target):
-        console.print(f"failed to prepare runtime for {target.name} before deploy")
+        common.console.print(
+            f"failed to prepare runtime for {target.name} before deploy"
+        )
         raise typer.Exit(code=1)
 
     dev_remote_path = _remote_deploy_path(workspace_parent, "dev-container-fortress")
     shell_remote_path = _remote_deploy_path(workspace_parent, "shell-config")
-    mkdir_command = "mkdir -p -- " + _remote_shell_quote(workspace_parent)
+    mkdir_command = "mkdir -p -- " + common.remote_shell_quote(workspace_parent)
     if _run_deploy_remote_command(target, mkdir_command, quiet=quiet) != 0:
         raise typer.Exit(code=1)
 
@@ -3214,7 +3162,7 @@ def _init_deploy_checkouts(
     success = True
     for name, repo_url, branch, remote_path in clone_plan:
         if not quiet:
-            console.print(f"[bold]initializing {name}[/bold]")
+            common.console.print(f"[bold]initializing {name}[/bold]")
         result_code = _run_deploy_remote_command(
             target,
             _deploy_clone_or_update_snippet(
@@ -3260,10 +3208,12 @@ def _sync_deploy_checkouts(
             param_hint="target",
         )
     if shutil.which("rsync") is None:
-        console.print("rsync not found in PATH")
+        common.console.print("rsync not found in PATH")
         raise typer.Exit(code=1)
     if not _ensure_host_target_runtime_ready(target):
-        console.print(f"failed to prepare runtime for {target.name} before deploy")
+        common.console.print(
+            f"failed to prepare runtime for {target.name} before deploy"
+        )
         raise typer.Exit(code=1)
 
     dev_remote_path = _remote_deploy_path(remote_root, "dev-container-fortress")
@@ -3273,15 +3223,15 @@ def _sync_deploy_checkouts(
         skip_shell_config=skip_shell_config,
     )
 
-    mkdir_paths = [_remote_shell_quote(dev_remote_path)]
+    mkdir_paths = [common.remote_shell_quote(dev_remote_path)]
     if resolved_shell_config is not None:
-        mkdir_paths.append(_remote_shell_quote(shell_remote_path))
+        mkdir_paths.append(common.remote_shell_quote(shell_remote_path))
     mkdir_command = "mkdir -p -- " + " ".join(mkdir_paths)
     if _run_deploy_remote_command(target, mkdir_command, quiet=quiet) != 0:
         raise typer.Exit(code=1)
 
     sync_plan: list[tuple[str, Path, str]] = [
-        ("dev-container-fortress", _repo_root(), dev_remote_path),
+        ("dev-container-fortress", common.repo_root(), dev_remote_path),
     ]
     if resolved_shell_config is not None:
         sync_plan.append(("shell-config", resolved_shell_config, shell_remote_path))
@@ -3290,7 +3240,7 @@ def _sync_deploy_checkouts(
     success = True
     for name, source, remote_path in sync_plan:
         if not quiet:
-            console.print(f"[bold]syncing {name}[/bold]")
+            common.console.print(f"[bold]syncing {name}[/bold]")
         command = _deploy_rsync_command(
             source=source,
             target=target,
@@ -3298,7 +3248,11 @@ def _sync_deploy_checkouts(
             dry_run=dry_run,
             delete=delete,
         )
-        result = _run_command(command) if quiet else _run_streaming_command(command)
+        result = (
+            common.run_command(command)
+            if quiet
+            else common.run_streaming_command(command)
+        )
         success = success and result.returncode == 0
         reports.append(
             {
@@ -3332,11 +3286,15 @@ def _deploy_exec_command(
             param_hint="target",
         )
     if not _ensure_host_target_runtime_ready(target):
-        console.print(f"failed to prepare runtime for {target.name} before deploy")
+        common.console.print(
+            f"failed to prepare runtime for {target.name} before deploy"
+        )
         return 1
     remote_dev_path = _remote_deploy_path(remote_root, "dev-container-fortress")
     inner_command = shlex.join(command or ["pwd"])
-    shell_command = f"cd {_remote_shell_quote(remote_dev_path)} && {inner_command}"
+    shell_command = (
+        f"cd {common.remote_shell_quote(remote_dev_path)} && {inner_command}"
+    )
     return _run_deploy_remote_command(target, shell_command)
 
 
@@ -3355,12 +3313,12 @@ def _ssh_single_host_target(
         The SSH exit code, which is the remote command's when one ran.
     """
     if not _ensure_host_target_runtime_ready(target):
-        console.print(f"failed to prepare runtime for {target.name} before SSH")
+        common.console.print(f"failed to prepare runtime for {target.name} before SSH")
         return 1
     command = _host_ssh_command(target)
     if remote_command:
         command.append(shlex.join(remote_command))
-    return _run_streaming_command(command).returncode
+    return common.run_streaming_command(command).returncode
 
 
 def _ensure_host_target_runtime_ready(target: HostTargetDefinition) -> bool:
@@ -3386,7 +3344,7 @@ def _wait_for_target_ssh_service(
         return True
 
     for attempt in range(attempts):
-        result = _run_command(
+        result = common.run_command(
             [
                 "ssh-keyscan",
                 "-T",
@@ -3405,12 +3363,12 @@ def _wait_for_target_ssh_service(
 
 def _host_playbook_path() -> Path:
     """Return the repo-local host bootstrap playbook path."""
-    return _repo_root() / "ansible" / "playbooks" / "host.yml"
+    return common.repo_root() / "ansible" / "playbooks" / "host.yml"
 
 
 def _ansible_config_path() -> Path:
     """Return the repo-local Ansible configuration path."""
-    return _repo_root() / "ansible" / "ansible.cfg"
+    return common.repo_root() / "ansible" / "ansible.cfg"
 
 
 def _ensure_managed_host_ssh_key(target: HostTargetDefinition) -> tuple[bool, Path]:
@@ -3428,14 +3386,15 @@ def _ensure_managed_host_ssh_key(target: HostTargetDefinition) -> tuple[bool, Pa
     with contextlib.suppress(PermissionError):
         key_path.parent.chmod(0o700)
 
-    result = _run_command(
+    result = common.run_command(
         ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)]
     )
     if result.returncode != 0:
         detail = (
-            _last_non_empty_line(result.stderr or result.stdout) or "ssh-keygen failed"
+            common.last_non_empty_line(result.stderr or result.stdout)
+            or "ssh-keygen failed"
         )
-        console.print(detail)
+        common.console.print(detail)
         raise typer.Exit(code=1)
     return True, key_path
 
@@ -3450,7 +3409,7 @@ def _enroll_managed_host_ssh_key(target: HostTargetDefinition) -> Path:
             param_hint="target",
         )
     if shutil.which("ssh") is None:
-        console.print("ssh not found in PATH")
+        common.console.print("ssh not found in PATH")
         raise typer.Exit(code=1)
 
     _ensure_managed_host_ssh_key(target)
@@ -3485,13 +3444,13 @@ def _enroll_managed_host_ssh_key(target: HostTargetDefinition) -> Path:
             "-o",
             f"UserKnownHostsFile={known_hosts_path}",
         ]
-    result = _run_command_with_input(command, f"{public_key_text}\n")
+    result = common.run_command_with_input(command, f"{public_key_text}\n")
     if result.returncode != 0:
         detail = (
-            _last_non_empty_line(result.stderr or result.stdout)
+            common.last_non_empty_line(result.stderr or result.stdout)
             or "ssh public key enrollment failed"
         )
-        console.print(detail)
+        common.console.print(detail)
         raise typer.Exit(code=1)
     return public_key_path
 
@@ -3509,7 +3468,7 @@ def _host_option_vars(option_names: tuple[str, ...]) -> dict[str, bool | str]:
     variables = option_ansible_vars(option_names)
     if DEVELOPER_MODE_OPTION in option_names:
         variables["dev_container_fortress_shell_config_developer_dir"] = str(
-            _repo_root().parent / "shell-config"
+            common.repo_root().parent / "shell-config"
         )
     return variables
 
@@ -3580,13 +3539,13 @@ def _bootstrap_host_targets_with_result(
     playbook_path = _host_playbook_path()
     ansible_config_path = _ansible_config_path()
     if not playbook_path.is_file():
-        console.print(f"missing playbook: {playbook_path}")
+        common.console.print(f"missing playbook: {playbook_path}")
         return {"returncode": 1, "target_recaps": {}}
     if not ansible_config_path.is_file():
-        console.print(f"missing ansible config: {ansible_config_path}")
+        common.console.print(f"missing ansible config: {ansible_config_path}")
         return {"returncode": 1, "target_recaps": {}}
     if shutil.which("ansible-playbook") is None:
-        console.print("ansible-playbook not found in PATH")
+        common.console.print("ansible-playbook not found in PATH")
         return {"returncode": 1, "target_recaps": {}}
 
     for target in targets:
@@ -3596,10 +3555,10 @@ def _bootstrap_host_targets_with_result(
         if ensure_ssh_keys:
             created, ensured_path = _ensure_managed_host_ssh_key(target)
             if created:
-                console.print(f"generated ssh key: {ensured_path}")
+                common.console.print(f"generated ssh key: {ensured_path}")
             continue
         if not key_path.exists():
-            console.print(
+            common.console.print(
                 f"missing managed ssh key for {target.name}: {key_path}. "
                 f"Run `ft host ssh-key {target.name}` or use --ensure-ssh-keys."
             )
@@ -3610,13 +3569,13 @@ def _bootstrap_host_targets_with_result(
     if mode == "workspace" and option_names:
         # The optional components are workstation extras, which a thin host
         # does not install.
-        console.print(
+        common.console.print(
             f"options: skipping {', '.join(option_names)} in workspace mode",
             highlight=False,
         )
         option_names = ()
     else:
-        console.print(
+        common.console.print(
             f"options: {', '.join(option_names) or 'none'} ({selection.source})",
             highlight=False,
         )
@@ -3627,7 +3586,7 @@ def _bootstrap_host_targets_with_result(
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", suffix=".yml", delete=False
     ) as handle:
-        handle.write(_yaml_dump(inventory))
+        handle.write(common.yaml_dump(inventory))
         inventory_path = Path(handle.name)
 
     command = ["ansible-playbook", "-i", str(inventory_path), str(playbook_path)]
@@ -3644,7 +3603,7 @@ def _bootstrap_host_targets_with_result(
         ansible_env["ANSIBLE_LOG_PATH"] = str(log_path)
 
     try:
-        result = _run_streaming_command(command, env=ansible_env)
+        result = common.run_streaming_command(command, env=ansible_env)
         target_recaps: dict[str, dict[str, int]] = {}
         if capture_recap and log_path is not None and log_path.exists():
             target_recaps = _parse_ansible_play_recap(
@@ -3683,10 +3642,10 @@ def _probe_ssh_target(target: HostTargetDefinition) -> tuple[bool, str]:
             "-o",
             f"UserKnownHostsFile={known_hosts_path}",
         ]
-    result = _run_command(command)
+    result = common.run_command(command)
     if result.returncode == 0:
         return True, "ssh probe succeeded"
-    return False, _last_non_empty_line(
+    return False, common.last_non_empty_line(
         result.stderr or result.stdout
     ) or "ssh probe failed"
 
@@ -3699,7 +3658,7 @@ def _host_zsh_text(
 ) -> tuple[bool, str]:
     """Run one zsh login command on a local or SSH host target."""
     if target.connection == "local":
-        result = _run_command(["zsh", "-ilc", shell_command])
+        result = common.run_command(["zsh", "-ilc", shell_command])
     else:
         key_path = _host_ssh_private_key_path(target)
         if key_path is None or not key_path.is_file():
@@ -3726,7 +3685,7 @@ def _host_zsh_text(
                 "-o",
                 f"UserKnownHostsFile={known_hosts_path}",
             ]
-        result = _run_command(command)
+        result = common.run_command(command)
     if result.returncode == 0:
         return True, result.stdout.strip()
     return False, (result.stderr or result.stdout).strip()
@@ -3778,7 +3737,9 @@ def _validate_host_secrets_target(target: HostTargetDefinition) -> dict[str, obj
             detail=probe_output or "zsh login probe failed",
         )
         return {"target": target.name, "success": False, "checks": checks}
-    add_result(stat="OK", check="zsh_login", detail=_last_non_empty_line(probe_output))
+    add_result(
+        stat="OK", check="zsh_login", detail=common.last_non_empty_line(probe_output)
+    )
 
     for check in run_secret_readiness_checks(
         lambda command: _host_zsh_text(
@@ -3950,28 +3911,28 @@ def _run_host_doctor(
     """Render one host readiness report for humans or agentic callers."""
     report = _build_host_doctor_report(targets, config_path=config_path, probe=probe)
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
         return bool(report["success"])
 
-    console.print("[bold]host checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]host checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report["host_checks"]:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=str(check["stat"]),
             check=str(check["check"]),
             detail=str(check["detail"]),
         )
 
-    console.print("[bold]target checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]target checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report["target_checks"]:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=str(check["stat"]),
             check=str(check["check"]),
             detail=str(check["detail"]),
         )
 
-    console.print(f"next: {report['next_step']}")
+    common.console.print(f"next: {report['next_step']}")
     return bool(report["success"])
 
 
@@ -4030,12 +3991,12 @@ def _validate_host_target(
         )
         recap_changed = recap["changed"] if isinstance(recap, dict) else None
         if converge_success and recap_changed is None:
-            console.print(
+            common.console.print(
                 f"final bootstrap pass for {target.name} did not produce a parseable PLAY RECAP; unable to verify convergence"
             )
             converge_success = False
         if converge_success and recap_changed != 0:
-            console.print(
+            common.console.print(
                 f"final bootstrap pass for {target.name} did not converge cleanly: changed={recap_changed}"
             )
             converge_success = False
@@ -4049,7 +4010,7 @@ def _validate_host_target(
         success = converge_success
 
     if json_output:
-        _json_dump(
+        common.json_dump(
             {
                 "target": target.name,
                 "config": str(config_path),
@@ -4114,7 +4075,7 @@ def _render_host_target_list(targets: list[HostTargetDefinition]) -> None:
             ", ".join(target.tags) or "-",
         )
 
-    console.print(table)
+    common.console.print(table)
 
 
 def _render_host_target_details(target: HostTargetDefinition) -> None:
@@ -4128,7 +4089,7 @@ def _render_host_target_details(target: HostTargetDefinition) -> None:
         else:
             display = str(value)
         table.add_row(key, display)
-    console.print(table)
+    common.console.print(table)
 
 
 def _build_host_inventory(
@@ -4191,46 +4152,6 @@ def _build_host_inventory(
     return {"all": {"children": {"dev_fortress": group}}}
 
 
-def _yaml_scalar(value: object) -> str:
-    """Render one YAML-safe scalar for simple inventory output."""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    return json.dumps(str(value))
-
-
-def _yaml_lines(value: object, *, indent: int = 0) -> list[str]:
-    """Render a small YAML subset for dict and list inventory structures."""
-    prefix = " " * indent
-    if isinstance(value, dict):
-        lines: list[str] = []
-        for key, nested_value in value.items():
-            if isinstance(nested_value, (dict, list)):
-                lines.append(f"{prefix}{key}:")
-                lines.extend(_yaml_lines(nested_value, indent=indent + 2))
-            else:
-                lines.append(f"{prefix}{key}: {_yaml_scalar(nested_value)}")
-        return lines
-    if isinstance(value, list):
-        lines = []
-        for item in value:
-            if isinstance(item, (dict, list)):
-                lines.append(f"{prefix}-")
-                lines.extend(_yaml_lines(item, indent=indent + 2))
-            else:
-                lines.append(f"{prefix}- {_yaml_scalar(item)}")
-        return lines
-    return [f"{prefix}{_yaml_scalar(value)}"]
-
-
-def _yaml_dump(value: object) -> str:
-    """Render one small YAML document string."""
-    return "\n".join(_yaml_lines(value)) + "\n"
-
-
 def _resolve_container_targets(selector: str) -> list[str]:
     """Resolve one exact, wildcard, or all-style container target selector.
 
@@ -4255,33 +4176,6 @@ def _resolve_container_targets(selector: str) -> list[str]:
         f"selector {selector!r} matched no known targets (supported: {supported})",
         param_hint="target",
     )
-
-
-def _run_command(command: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run one external command and capture text output."""
-    return subprocess.run(command, check=False, capture_output=True, text=True)
-
-
-def _run_command_with_input(
-    command: list[str], input_text: str
-) -> subprocess.CompletedProcess[str]:
-    """Run one external command with stdin text and capture output."""
-    return subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        input=input_text,
-    )
-
-
-def _run_streaming_command(
-    command: list[str],
-    *,
-    env: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Run one external command while inheriting the current terminal streams."""
-    return subprocess.run(command, check=False, text=True, env=env)
 
 
 def _parse_ansible_play_recap(log_text: str) -> dict[str, dict[str, int]]:
@@ -4312,7 +4206,7 @@ def _resolve_single_container_target(selector: str, *, command_name: str) -> str
 
 def _shell_text(container_name: str, shell_command: str) -> tuple[bool, str]:
     """Run one zsh login command in the container and return success plus stdout."""
-    result = _run_command(
+    result = common.run_command(
         ["docker", "exec", container_name, "zsh", "-ilc", shell_command]
     )
     if result.returncode == 0:
@@ -4320,50 +4214,14 @@ def _shell_text(container_name: str, shell_command: str) -> tuple[bool, str]:
     return False, (result.stderr or result.stdout).strip()
 
 
-def _last_non_empty_line(output: str) -> str:
-    """Return the last non-empty text line from command output."""
-    for line in reversed(output.splitlines()):
-        stripped = line.strip()
-        if stripped:
-            return stripped
-    return ""
-
-
-def _emit_validation_result(
-    *,
-    stat: str,
-    check: str,
-    detail: str,
-) -> None:
-    """Print one validation result row."""
-    console.print(f"{stat:<4} {check:<24} {detail}")
-
-
-def _json_dump(payload: dict[str, object]) -> None:
-    """Render one JSON payload with stable formatting."""
-    console.print_json(json.dumps(payload, sort_keys=True))
-
-
-def _docker_available() -> tuple[bool, str]:
-    """Return whether Docker is callable plus a short status detail."""
-    result = _run_command(["docker", "version", "--format", "{{.Server.Version}}"])
-    if result.returncode == 0:
-        return True, _last_non_empty_line(result.stdout) or "available"
-
-    detail = (
-        _last_non_empty_line(result.stderr or result.stdout) or "docker unavailable"
-    )
-    return False, detail
-
-
 def _doctor_manifest_path() -> Path:
     """Return the default repo-local tool manifest path used by ft."""
-    return _repo_root() / "ft" / "tools" / "tools.toml"
+    return common.repo_root() / "ft" / "tools" / "tools.toml"
 
 
 def _tool_pool_manifest_path() -> Path:
     """Return the default repo-local canonical tool-pool manifest path."""
-    return default_tool_pool_manifest_path(_repo_root())
+    return default_tool_pool_manifest_path(common.repo_root())
 
 
 def _build_doctor_report(targets: list[str]) -> DoctorReport:
@@ -4371,7 +4229,7 @@ def _build_doctor_report(targets: list[str]) -> DoctorReport:
     host_checks: list[CheckResult] = []
     container_checks: list[CheckResult] = []
 
-    repo_root = _repo_root()
+    repo_root = common.repo_root()
     repo_present = repo_root.is_dir()
     host_checks.append(
         CheckResult(
@@ -4393,7 +4251,7 @@ def _build_doctor_report(targets: list[str]) -> DoctorReport:
         )
     )
 
-    docker_ok, docker_detail = _docker_available()
+    docker_ok, docker_detail = common.docker_available()
     host_checks.append(
         CheckResult(
             stat="OK" if docker_ok else "FAIL", check="docker", detail=docker_detail
@@ -4407,7 +4265,8 @@ def _build_doctor_report(targets: list[str]) -> DoctorReport:
         container_name = _container_name_for_target(target)
         image_tag = _image_tag_for_target(target)
         image_present = (
-            _run_command(["docker", "image", "inspect", image_tag]).returncode == 0
+            common.run_command(["docker", "image", "inspect", image_tag]).returncode
+            == 0
         )
         container_status = _container_status_value(target)
 
@@ -4453,32 +4312,32 @@ def _build_doctor_report(targets: list[str]) -> DoctorReport:
 
 def _render_doctor_report(report: DoctorReport) -> None:
     """Render a doctor report in the standard human-readable format."""
-    console.print("[bold]host checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]host checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report.host_checks:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=check.stat,
             check=check.check,
             detail=check.detail,
         )
 
-    console.print("[bold]container checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]container checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report.container_checks:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=check.stat,
             check=check.check,
             detail=check.detail,
         )
 
-    console.print(f"next: {report.next_step}")
+    common.console.print(f"next: {report.next_step}")
 
 
 def _run_doctor(targets: list[str], *, json_output: bool = False) -> bool:
     """Render a small host-and-container health report for one or more targets."""
     report = _build_doctor_report(targets)
     if json_output:
-        _json_dump(report.model_dump())
+        common.json_dump(report.model_dump())
     else:
         _render_doctor_report(report)
     return report.success
@@ -4500,7 +4359,9 @@ def _validate_single_container_target(target: str) -> ContainerValidationReport:
     def add_result(*, stat: str, check: str, detail: str) -> None:
         checks.append(CheckResult(stat=stat, check=check, detail=detail))
 
-    inspect_result = _run_command(["docker", "container", "inspect", container_name])
+    inspect_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if inspect_result.returncode != 0:
         add_result(
             stat="FAIL",
@@ -4528,7 +4389,7 @@ def _validate_single_container_target(target: str) -> ContainerValidationReport:
             passed = f":{expected}:" in f":{output}:"
             detail = expected if passed else f"missing {expected}"
         else:
-            normalized_output = _last_non_empty_line(output)
+            normalized_output = common.last_non_empty_line(output)
             passed = normalized_output == expected
             detail = (
                 normalized_output
@@ -4545,7 +4406,7 @@ def _validate_single_container_target(target: str) -> ContainerValidationReport:
         _tool_pool_manifest_path()
     ).containers.command_checks_for(target):
         ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
-        normalized_output = _last_non_empty_line(output)
+        normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok else "FAIL",
             check=command_name,
@@ -4597,7 +4458,7 @@ def _build_single_container_target(
         return False
 
     if not dockerfile_path.is_file():
-        console.print(f"[red]missing Dockerfile:[/red] {dockerfile_path}")
+        common.console.print(f"[red]missing Dockerfile:[/red] {dockerfile_path}")
         return False
 
     build_command = [
@@ -4629,13 +4490,15 @@ def _build_single_container_target(
         local_stage_dir = (
             _default_shell_config_stage_dir()
             if shell_config_local_dir is None
-            else (_repo_root() / shell_config_local_dir).resolve()
+            else (common.repo_root() / shell_config_local_dir).resolve()
         )
         if shell_config_stage_from is not None:
             staged_path = _stage_local_shell_config(
                 shell_config_stage_from, local_stage_dir
             )
-            console.print(f"[cyan]staged local shell-config:[/cyan] {staged_path}")
+            common.console.print(
+                f"[cyan]staged local shell-config:[/cyan] {staged_path}"
+            )
         local_dir_for_build = _relative_build_context_path(local_stage_dir)
         build_command.extend(
             [
@@ -4653,10 +4516,10 @@ def _build_single_container_target(
             str(dockerfile_path),
             "-t",
             resolved_image_tag,
-            str(_repo_root()),
+            str(common.repo_root()),
         ]
     )
-    result = _run_streaming_command(build_command)
+    result = common.run_streaming_command(build_command)
     return result.returncode == 0
 
 
@@ -4676,12 +4539,12 @@ def _build_workspace_profile(
     state_only_layers = _workspace_state_only_layers(profile)
 
     if state_only_layers:
-        console.print(
+        common.console.print(
             "workspace layer markers that do not currently change the image: "
             + ", ".join(layer_name for layer_name, _ in state_only_layers)
         )
     if image_build_layers:
-        console.print(
+        common.console.print(
             "workspace layers that change image build behavior: "
             + ", ".join(layer_name for layer_name, _ in image_build_layers)
         )
@@ -4692,7 +4555,7 @@ def _build_workspace_profile(
     ]
     release_build_arg = CONTAINER_TARGETS[profile.container_target].release_build_arg
     if profile.os_release is not None and release_build_arg is not None:
-        console.print(f"workspace OS release: {profile.os_release}")
+        common.console.print(f"workspace OS release: {profile.os_release}")
         extra_build_args.append(f"{release_build_arg}={profile.os_release}")
 
     return _build_single_container_target(
@@ -4722,7 +4585,7 @@ def _pull_workspace_profile(
         image, otherwise False after printing an actionable error.
     """
     if profile.published_image is None:
-        console.print(
+        common.console.print(
             f"[red]workspace profile {profile_name} has no published image;[/red] "
             f"build it with `ft workspace build {profile_name}`"
         )
@@ -4730,7 +4593,7 @@ def _pull_workspace_profile(
 
     # An explicit platform makes a missing architecture fail at pull time
     # instead of when the workspace starts under emulation.
-    pull_result = _run_streaming_command(
+    pull_result = common.run_streaming_command(
         [
             "docker",
             "pull",
@@ -4740,7 +4603,7 @@ def _pull_workspace_profile(
         ]
     )
     if pull_result.returncode != 0:
-        console.print(
+        common.console.print(
             f"[red]failed to pull {profile.published_image}.[/red] CI publishes "
             f"amd64 images only today; build locally with `ft workspace build "
             f"{profile_name}`"
@@ -4748,21 +4611,23 @@ def _pull_workspace_profile(
         return False
 
     image_tag = _workspace_image_tag(profile_name)
-    tag_result = _run_command(["docker", "tag", profile.published_image, image_tag])
+    tag_result = common.run_command(
+        ["docker", "tag", profile.published_image, image_tag]
+    )
     if tag_result.returncode != 0:
-        console.print(
+        common.console.print(
             (
                 tag_result.stderr or tag_result.stdout or f"failed to tag {image_tag}"
             ).strip()
         )
         return False
-    console.print(f"tagged {profile.published_image} as {image_tag}")
+    common.console.print(f"tagged {profile.published_image} as {image_tag}")
     return True
 
 
 def _container_status_value(target: str) -> str:
     """Return the current Docker status value for one managed container target."""
-    result = _run_command(
+    result = common.run_command(
         [
             "docker",
             "inspect",
@@ -4792,12 +4657,12 @@ def _render_container_status(targets: list[str]) -> None:
             _container_status_value(target),
         )
 
-    console.print(table)
+    common.console.print(table)
 
 
 def _container_exists(target: str) -> bool:
     """Return whether the managed container for one target currently exists."""
-    result = _run_command(
+    result = common.run_command(
         ["docker", "container", "inspect", _container_name_for_target(target)]
     )
     return result.returncode == 0
@@ -4807,10 +4672,12 @@ def _logs_single_container_target(target: str) -> int:
     """Follow logs for one managed disposable container target."""
     container_name = _container_name_for_target(target)
     if not _container_exists(target):
-        console.print(f"[red]container not found:[/red] {container_name}")
+        common.console.print(f"[red]container not found:[/red] {container_name}")
         return 1
 
-    result = _run_streaming_command(["docker", "logs", "--follow", container_name])
+    result = common.run_streaming_command(
+        ["docker", "logs", "--follow", container_name]
+    )
     return result.returncode
 
 
@@ -4829,7 +4696,7 @@ def _exec_single_container_target(target: str, command: list[str]) -> int:
     """Run one command inside one managed disposable container target."""
     container_name = _container_name_for_target(target)
     if not _container_exists(target):
-        console.print(f"[red]container not found:[/red] {container_name}")
+        common.console.print(f"[red]container not found:[/red] {container_name}")
         return 1
 
     effective_command = (
@@ -4837,7 +4704,7 @@ def _exec_single_container_target(target: str, command: list[str]) -> int:
         if command
         else ["zsh", "-lc", "whoami && echo $HOME && printenv SHELL_CONFIG_PROFILE"]
     )
-    result = _run_streaming_command(
+    result = common.run_streaming_command(
         [
             "docker",
             "exec",
@@ -4899,7 +4766,7 @@ def _ensure_container_target_running(target: str) -> bool:
         True when the container is running afterwards, otherwise False.
     """
     container_name = _container_name_for_target(target)
-    state_result = _run_command(
+    state_result = common.run_command(
         [
             "docker",
             "container",
@@ -4914,11 +4781,11 @@ def _ensure_container_target_running(target: str) -> bool:
     if state_result.stdout.strip() == "true":
         return True
 
-    start_result = _run_command(["docker", "start", container_name])
+    start_result = common.run_command(["docker", "start", container_name])
     if start_result.returncode == 0:
-        console.print(f"started existing {container_name}")
+        common.console.print(f"started existing {container_name}")
         return True
-    console.print(
+    common.console.print(
         (
             start_result.stderr
             or start_result.stdout
@@ -4933,16 +4800,18 @@ def _up_single_container_target(target: str) -> bool:
     image_tag = _image_tag_for_target(target)
     container_name = _container_name_for_target(target)
 
-    image_result = _run_command(["docker", "image", "inspect", image_tag])
+    image_result = common.run_command(["docker", "image", "inspect", image_tag])
     if image_result.returncode != 0 and not _build_single_container_target(target):
         return False
 
-    container_result = _run_command(["docker", "container", "inspect", container_name])
+    container_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if container_result.returncode == 0:
-        console.print(f"replacing existing container {container_name}")
-        remove_result = _run_command(["docker", "rm", "-f", container_name])
+        common.console.print(f"replacing existing container {container_name}")
+        remove_result = common.run_command(["docker", "rm", "-f", container_name])
         if remove_result.returncode != 0:
-            console.print(
+            common.console.print(
                 f"[red]failed to remove existing container:[/red] {container_name}"
             )
             return False
@@ -4969,7 +4838,7 @@ def _up_single_container_target(target: str) -> bool:
                 ]
             )
         else:
-            console.print(
+            common.console.print(
                 "managed SSH public key not present for "
                 f"{ssh_host_target_name}; run `ft host ssh-key {ssh_host_target_name}` "
                 "before starting the disposable SSH target."
@@ -4986,12 +4855,12 @@ def _up_single_container_target(target: str) -> bool:
     else:
         run_command.extend([image_tag, "sleep", "infinity"])
 
-    run_result = _run_command(run_command)
+    run_result = common.run_command(run_command)
     if run_result.returncode == 0:
-        console.print(f"started {container_name}")
+        common.console.print(f"started {container_name}")
         return True
 
-    console.print(
+    common.console.print(
         (
             run_result.stderr
             or run_result.stdout
@@ -5004,18 +4873,20 @@ def _up_single_container_target(target: str) -> bool:
 def _down_single_container_target(target: str) -> bool:
     """Stop and remove one managed disposable container target when present."""
     container_name = _container_name_for_target(target)
-    inspect_result = _run_command(["docker", "container", "inspect", container_name])
+    inspect_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
 
     if inspect_result.returncode != 0:
-        console.print(f"container already absent: {container_name}")
+        common.console.print(f"container already absent: {container_name}")
         return True
 
-    remove_result = _run_command(["docker", "rm", "-f", container_name])
+    remove_result = common.run_command(["docker", "rm", "-f", container_name])
     if remove_result.returncode == 0:
-        console.print(f"removed {container_name}")
+        common.console.print(f"removed {container_name}")
         return True
 
-    console.print(
+    common.console.print(
         (
             remove_result.stderr
             or remove_result.stdout
@@ -5030,17 +4901,17 @@ def _reset_single_container_target(target: str) -> bool:
     image_tag = _image_tag_for_target(target)
     success = _down_single_container_target(target)
 
-    image_result = _run_command(["docker", "image", "inspect", image_tag])
+    image_result = common.run_command(["docker", "image", "inspect", image_tag])
     if image_result.returncode != 0:
-        console.print(f"image already absent: {image_tag}")
+        common.console.print(f"image already absent: {image_tag}")
         return success
 
-    remove_result = _run_command(["docker", "image", "rm", "-f", image_tag])
+    remove_result = common.run_command(["docker", "image", "rm", "-f", image_tag])
     if remove_result.returncode == 0:
-        console.print(f"removed image {image_tag}")
+        common.console.print(f"removed image {image_tag}")
         return success
 
-    console.print(
+    common.console.print(
         (
             remove_result.stderr
             or remove_result.stdout
@@ -5063,7 +4934,7 @@ def _build_workspace_doctor_report(
     def add_check(*, stat: str, check: str, detail: str) -> None:
         checks.append({"stat": stat, "check": check, "detail": detail})
 
-    docker_ok, docker_detail = _docker_available()
+    docker_ok, docker_detail = common.docker_available()
     add_check(
         stat="OK" if docker_ok else "FAIL",
         check="docker",
@@ -5073,7 +4944,7 @@ def _build_workspace_doctor_report(
 
     image_tag = _workspace_image_tag(profile_name)
     image_present = (
-        _run_command(["docker", "image", "inspect", image_tag]).returncode == 0
+        common.run_command(["docker", "image", "inspect", image_tag]).returncode == 0
     )
     add_check(
         stat="OK" if image_present else "WARN",
@@ -5089,7 +4960,7 @@ def _build_workspace_doctor_report(
         detail=f"{container_name} ({container_status})",
     )
 
-    dev_repo_path = _repo_root()
+    dev_repo_path = common.repo_root()
     add_check(
         stat="OK" if dev_repo_path.is_dir() else "FAIL",
         check="dev_repo_checkout",
@@ -5139,15 +5010,15 @@ def _build_workspace_doctor_report(
 
 def _render_workspace_doctor_report(report: dict[str, object]) -> None:
     """Render one workspace doctor report in the standard human-readable format."""
-    console.print("[bold]workspace checks[/bold]")
-    console.print(f"{'stat':<4} {'check':<24} detail")
+    common.console.print("[bold]workspace checks[/bold]")
+    common.console.print(f"{'stat':<4} {'check':<24} detail")
     for check in report["checks"]:
-        _emit_validation_result(
+        common.emit_validation_result(
             stat=str(check["stat"]),
             check=str(check["check"]),
             detail=str(check["detail"]),
         )
-    console.print(f"next: {report['next_step']}")
+    common.console.print(f"next: {report['next_step']}")
 
 
 def _run_workspace_doctor(
@@ -5164,7 +5035,7 @@ def _run_workspace_doctor(
         shell_config_checkout=shell_config_checkout,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
         _render_workspace_doctor_report(report)
     return bool(report["success"])
@@ -5181,12 +5052,12 @@ def _workspace_option_names(selection: OptionSelection) -> tuple[str, ...]:
     """
     supported = tuple(name for name in selection.names if name in OPTION_MOUNTS)
     skipped = [name for name in selection.names if name not in OPTION_MOUNTS]
-    console.print(
+    common.console.print(
         f"options: {', '.join(supported) or 'none'} ({selection.source})",
         highlight=False,
     )
     if skipped:
-        console.print(
+        common.console.print(
             f"options: skipping host-only {', '.join(skipped)}", highlight=False
         )
     return supported
@@ -5216,7 +5087,7 @@ def _up_workspace_profile(
     image_tag = _workspace_image_tag(profile_name)
     container_name = _workspace_container_name(profile_name)
 
-    image_result = _run_command(["docker", "image", "inspect", image_tag])
+    image_result = common.run_command(["docker", "image", "inspect", image_tag])
     if image_result.returncode != 0 and not _build_workspace_profile(
         profile_name,
         profile,
@@ -5229,12 +5100,14 @@ def _up_workspace_profile(
     ):
         return False
 
-    container_result = _run_command(["docker", "container", "inspect", container_name])
+    container_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if container_result.returncode == 0:
-        console.print(f"replacing existing workspace {container_name}")
-        remove_result = _run_command(["docker", "rm", "-f", container_name])
+        common.console.print(f"replacing existing workspace {container_name}")
+        remove_result = common.run_command(["docker", "rm", "-f", container_name])
         if remove_result.returncode != 0:
-            console.print(
+            common.console.print(
                 f"[red]failed to remove existing workspace:[/red] {container_name}"
             )
             return False
@@ -5299,7 +5172,7 @@ def _up_workspace_profile(
             ]
         )
 
-    if _host_runs_under_wsl():
+    if common.host_runs_under_wsl():
         windows_system_path = _workspace_wsl_windows_system_path()
         if windows_system_path.is_dir():
             run_command.extend(
@@ -5344,14 +5217,14 @@ def _up_workspace_profile(
                 )
 
     if browser_bridge_socket is not None:
-        if not _host_runs_under_wsl() and not os.environ.get("BROWSER"):
+        if not common.host_runs_under_wsl() and not os.environ.get("BROWSER"):
             run_command.extend(
                 [
                     "--env",
                     f"BROWSER={_workspace_host_browser_open_command()}",
                 ]
             )
-        if not _host_runs_under_wsl() and not os.environ.get("GH_BROWSER"):
+        if not common.host_runs_under_wsl() and not os.environ.get("GH_BROWSER"):
             run_command.extend(
                 [
                     "--env",
@@ -5381,9 +5254,9 @@ def _up_workspace_profile(
         )
 
     run_command.extend([image_tag, "sleep", "infinity"])
-    run_result = _run_command(run_command)
+    run_result = common.run_command(run_command)
     if run_result.returncode != 0:
-        console.print(
+        common.console.print(
             (
                 run_result.stderr
                 or run_result.stdout
@@ -5392,17 +5265,17 @@ def _up_workspace_profile(
         )
         return False
 
-    console.print(f"started {container_name}")
+    common.console.print(f"started {container_name}")
     for step in START_STEPS:
         if not step.applies(homebrew=homebrew):
             continue
         if step.option is not None and step.option not in option_names:
             continue
-        step_result = _run_streaming_command(
+        step_result = common.run_streaming_command(
             ["docker", "exec", container_name, step.command]
         )
         if step_result.returncode != 0:
-            console.print(
+            common.console.print(
                 f"[red]{step.command} failed[/red] in {container_name}; images "
                 f"built before {step.since} lack it, so rebuild or pull the image"
             )
@@ -5413,17 +5286,19 @@ def _up_workspace_profile(
 def _down_workspace_profile(profile_name: str) -> bool:
     """Stop and remove one managed workspace container profile when present."""
     container_name = _workspace_container_name(profile_name)
-    inspect_result = _run_command(["docker", "container", "inspect", container_name])
+    inspect_result = common.run_command(
+        ["docker", "container", "inspect", container_name]
+    )
     if inspect_result.returncode != 0:
-        console.print(f"workspace already absent: {container_name}")
+        common.console.print(f"workspace already absent: {container_name}")
         return True
 
-    remove_result = _run_command(["docker", "rm", "-f", container_name])
+    remove_result = common.run_command(["docker", "rm", "-f", container_name])
     if remove_result.returncode == 0:
-        console.print(f"removed {container_name}")
+        common.console.print(f"removed {container_name}")
         return True
 
-    console.print(
+    common.console.print(
         (
             remove_result.stderr
             or remove_result.stdout
@@ -5448,25 +5323,27 @@ def _reset_workspace_profile(profile_name: str, *, brew: bool = False) -> bool:
     success = _down_workspace_profile(profile_name)
     if brew:
         volume = _workspace_brew_volume(profile_name)
-        if _run_command(["docker", "volume", "inspect", volume]).returncode != 0:
-            console.print(f"Homebrew volume already absent: {volume}")
-        elif _run_command(["docker", "volume", "rm", volume]).returncode == 0:
-            console.print(f"removed Homebrew volume {volume}")
+        if common.run_command(["docker", "volume", "inspect", volume]).returncode != 0:
+            common.console.print(f"Homebrew volume already absent: {volume}")
+        elif common.run_command(["docker", "volume", "rm", volume]).returncode == 0:
+            common.console.print(f"removed Homebrew volume {volume}")
         else:
-            console.print(f"[red]failed to remove Homebrew volume:[/red] {volume}")
+            common.console.print(
+                f"[red]failed to remove Homebrew volume:[/red] {volume}"
+            )
             success = False
 
-    image_result = _run_command(["docker", "image", "inspect", image_tag])
+    image_result = common.run_command(["docker", "image", "inspect", image_tag])
     if image_result.returncode != 0:
-        console.print(f"image already absent: {image_tag}")
+        common.console.print(f"image already absent: {image_tag}")
         return success
 
-    remove_result = _run_command(["docker", "image", "rm", "-f", image_tag])
+    remove_result = common.run_command(["docker", "image", "rm", "-f", image_tag])
     if remove_result.returncode == 0:
-        console.print(f"removed image {image_tag}")
+        common.console.print(f"removed image {image_tag}")
         return success
 
-    console.print(
+    common.console.print(
         (
             remove_result.stderr
             or remove_result.stdout
@@ -5480,7 +5357,7 @@ def _exec_workspace_profile(profile_name: str, command: list[str]) -> int:
     """Run one command inside one managed workspace container profile."""
     container_name = _workspace_container_name(profile_name)
     if not _workspace_exists(profile_name):
-        console.print(f"[red]workspace not found:[/red] {container_name}")
+        common.console.print(f"[red]workspace not found:[/red] {container_name}")
         return 1
 
     effective_command = (
@@ -5488,7 +5365,7 @@ def _exec_workspace_profile(profile_name: str, command: list[str]) -> int:
         if command
         else ["zsh", "-lc", "whoami && pwd && printenv SHELL_CONFIG_PROFILE"]
     )
-    result = _run_streaming_command(
+    result = common.run_streaming_command(
         [
             "docker",
             "exec",
@@ -5653,7 +5530,7 @@ def tool_install(
             runtime["install_root"] is None
             and effective_install_root != tool_definition.install_root
         ):
-            console.print(
+            common.console.print(
                 f"Using fallback install root {effective_install_root} because "
                 f"{tool_definition.install_root} is not writable."
             )
@@ -5662,7 +5539,7 @@ def tool_install(
             install_root=effective_install_root,
             healthcheck=bool(runtime["healthcheck"]),
         )
-        console.print(f"Installed {name} to {installed_path}")
+        common.console.print(f"Installed {name} to {installed_path}")
 
 
 @tool_app.command("formulae")
@@ -5730,10 +5607,10 @@ def container_validate(
         report = _validate_single_container_target(resolved_target)
         reports.append(report)
         if not json_output:
-            console.print(f"[bold]validating {resolved_target}[/bold]")
-            console.print(f"{'stat':<4} {'check':<24} detail")
+            common.console.print(f"[bold]validating {resolved_target}[/bold]")
+            common.console.print(f"{'stat':<4} {'check':<24} detail")
             for check in report.checks:
-                _emit_validation_result(
+                common.emit_validation_result(
                     stat=check.stat,
                     check=check.check,
                     detail=check.detail,
@@ -5745,7 +5622,7 @@ def container_validate(
         reports=reports,
     )
     if json_output:
-        _json_dump(summary.model_dump())
+        common.json_dump(summary.model_dump())
 
     if not summary.success:
         raise typer.Exit(code=1)
@@ -5833,7 +5710,7 @@ def container_build(
     overall_success = True
 
     for resolved_target in resolved_targets:
-        console.print(f"[bold]building {resolved_target}[/bold]")
+        common.console.print(f"[bold]building {resolved_target}[/bold]")
         target_success = _build_single_container_target(
             resolved_target,
             shell_config_source=shell_config_source,
@@ -5900,7 +5777,7 @@ def container_up(
     overall_success = True
 
     for resolved_target in resolved_targets:
-        console.print(f"[bold]starting {resolved_target}[/bold]")
+        common.console.print(f"[bold]starting {resolved_target}[/bold]")
         target_success = _up_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
@@ -5931,7 +5808,7 @@ def container_down(
     overall_success = True
 
     for resolved_target in resolved_targets:
-        console.print(f"[bold]removing {resolved_target}[/bold]")
+        common.console.print(f"[bold]removing {resolved_target}[/bold]")
         target_success = _down_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
@@ -5956,7 +5833,7 @@ def container_reset(
     overall_success = True
 
     for resolved_target in resolved_targets:
-        console.print(f"[bold]resetting {resolved_target}[/bold]")
+        common.console.print(f"[bold]resetting {resolved_target}[/bold]")
         target_success = _reset_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
@@ -6566,12 +6443,12 @@ def workspace_validate(
         shell_config_checkout=shell_config_checkout,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
-        console.print(f"[bold]validating {resolved_profile_name}[/bold]")
-        console.print(f"{'stat':<4} {'check':<24} detail")
+        common.console.print(f"[bold]validating {resolved_profile_name}[/bold]")
+        common.console.print(f"{'stat':<4} {'check':<24} detail")
         for check in report["checks"]:
-            _emit_validation_result(
+            common.emit_validation_result(
                 stat=str(check["stat"]),
                 check=str(check["check"]),
                 detail=str(check["detail"]),
@@ -6618,7 +6495,7 @@ def workspace_mount_plan(
         shell_config_checkout=shell_config_checkout,
     )
     if json_output:
-        _json_dump(payload)
+        common.json_dump(payload)
         return
 
     table = Table(title=f"{resolved_profile_name} workspace mount plan")
@@ -6626,7 +6503,7 @@ def workspace_mount_plan(
     table.add_column("container", style="white")
     for mount in payload["mounts"]:
         table.add_row(str(mount["host_path"]), str(mount["container_path"]))
-    console.print(table)
+    common.console.print(table)
 
 
 @workspace_auth_app.command("doctor")
@@ -6678,12 +6555,14 @@ def workspace_auth_validate(
         resolved_profile,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
-        console.print(f"[bold]validating auth for {resolved_profile_name}[/bold]")
-        console.print(f"{'stat':<4} {'check':<24} detail")
+        common.console.print(
+            f"[bold]validating auth for {resolved_profile_name}[/bold]"
+        )
+        common.console.print(f"{'stat':<4} {'check':<24} detail")
         for check in report["checks"]:
-            _emit_validation_result(
+            common.emit_validation_result(
                 stat=str(check["stat"]),
                 check=str(check["check"]),
                 detail=str(check["detail"]),
@@ -6726,17 +6605,17 @@ def workspace_secrets_init_test(
         force=force,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
-        console.print(
+        common.console.print(
             f"[bold]initializing disposable secrets for {resolved_profile_name}[/bold]"
         )
-        console.print(
+        common.console.print(
             "[yellow]warning:[/yellow] generated material is for testing only"
         )
-        console.print(f"{'stat':<4} {'check':<24} detail")
+        common.console.print(f"{'stat':<4} {'check':<24} detail")
         for check in report["checks"]:
-            _emit_validation_result(
+            common.emit_validation_result(
                 stat=str(check["stat"]),
                 check=str(check["check"]),
                 detail=str(check["detail"]),
@@ -6781,15 +6660,15 @@ def host_secrets_validate(
     )
     report = _validate_host_secrets_targets(resolved_targets)
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     else:
         for target_report in report["reports"]:
-            console.print(
+            common.console.print(
                 f"[bold]validating host secrets for {target_report['target']}[/bold]"
             )
-            console.print(f"{'stat':<4} {'check':<24} detail")
+            common.console.print(f"{'stat':<4} {'check':<24} detail")
             for check in target_report["checks"]:
-                _emit_validation_result(
+                common.emit_validation_result(
                     stat=str(check["stat"]),
                     check=str(check["check"]),
                     detail=str(check["detail"]),
@@ -6843,14 +6722,14 @@ def host_list(
         manifest.targets if target is None else _resolve_host_targets(target, manifest)
     )
     if json_output:
-        _json_dump(
+        common.json_dump(
             {
                 "config": str(resolved_path),
                 "targets": [_host_target_record(item) for item in resolved_targets],
             }
         )
         return
-    console.print(f"host config: {resolved_path}")
+    common.console.print(f"host config: {resolved_path}")
     _render_host_target_list(resolved_targets)
 
 
@@ -6891,9 +6770,9 @@ def host_show(
         "target": _host_target_record(resolved_target),
     }
     if json_output:
-        _json_dump(payload)
+        common.json_dump(payload)
         return
-    console.print(f"host config: {resolved_path}")
+    common.console.print(f"host config: {resolved_path}")
     _render_host_target_details(resolved_target)
 
 
@@ -6937,9 +6816,9 @@ def host_inventory(
         _host_option_vars(_resolve_bootstrap_options(None).names),
     )
     if json_output:
-        _json_dump(inventory)
+        common.json_dump(inventory)
         return
-    typer.echo(_yaml_dump(inventory), nl=False)
+    typer.echo(common.yaml_dump(inventory), nl=False)
 
 
 @host_app.command("import-terraform")
@@ -6982,7 +6861,7 @@ def host_import_terraform(
     """Import Terraform-emitted host targets into the configured hosts.toml."""
     payload = _import_terraform_host_targets(terraform_dir, config)
     if json_output:
-        _json_dump(payload)
+        common.json_dump(payload)
         return
 
     table = Table(title="Terraform host import", show_header=False)
@@ -6995,7 +6874,7 @@ def host_import_terraform(
         ", ".join(str(name) for name in payload["imported_targets"]),
     )
     table.add_row("total_targets", str(payload["total_targets"]))
-    console.print(table)
+    common.console.print(table)
 
 
 @aws_disposable_ubuntu_app.command("plan")
@@ -7135,7 +7014,7 @@ def infra_aws_disposable_ubuntu_apply(
 
     payload = _import_terraform_host_targets(terraform_dir, config)
     if json_output:
-        _json_dump(payload)
+        common.json_dump(payload)
         return
 
     table = Table(title="Disposable Ubuntu apply", show_header=False)
@@ -7149,7 +7028,7 @@ def infra_aws_disposable_ubuntu_apply(
         ", ".join(str(name) for name in payload["imported_targets"]),
     )
     table.add_row("total_targets", str(payload["total_targets"]))
-    console.print(table)
+    common.console.print(table)
 
 
 @aws_disposable_ubuntu_app.command("destroy")
@@ -7333,7 +7212,7 @@ def infra_aws_test_fleet_apply(
     }
     removed = _prune_test_fleet_targets(config, keep=current)
     if removed and not json_output:
-        console.print(
+        common.console.print(
             f"removed fleet targets no longer in the fleet: {', '.join(removed)}"
         )
 
@@ -7370,7 +7249,7 @@ def infra_aws_test_fleet_destroy(
     )
     removed = _prune_test_fleet_targets(config, keep=set())
     if removed:
-        console.print(f"removed fleet targets: {', '.join(removed)}")
+        common.console.print(f"removed fleet targets: {', '.join(removed)}")
 
 
 FLEET_INSTALLER_RAW_BASE = (
@@ -7395,13 +7274,13 @@ def _fleet_installer(ref: str | None) -> tuple[str, list[str]]:
         return f"{FLEET_INSTALLER_RAW_BASE}/main/install.sh", []
     sha = ref if FULL_COMMIT_SHA_PATTERN.fullmatch(ref) else None
     if sha is None:
-        result = _run_command(
-            ["git", "ls-remote", DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL, ref]
+        result = common.run_command(
+            ["git", "ls-remote", common.DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL, ref]
         )
         fields = (result.stdout or "").split()
         if result.returncode != 0 or not fields:
             raise typer.BadParameter(
-                f"ref {ref!r} was not found in {DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL}; "
+                f"ref {ref!r} was not found in {common.DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL}; "
                 "push it first, or pass a full commit SHA",
                 param_hint="--ref",
             )
@@ -7430,7 +7309,9 @@ def _fleet_host_checks(
     payload = _terraform_output_payload(_default_test_fleet_terraform_dir())
     fleet_hosts = payload.get("hosts", {}).get("value") or {}
     if not isinstance(fleet_hosts, dict) or not fleet_hosts:
-        console.print("no fleet hosts found; run `ft infra aws-test-fleet apply` first")
+        common.console.print(
+            "no fleet hosts found; run `ft infra aws-test-fleet apply` first"
+        )
         raise typer.Exit(code=1)
     _, manifest = _load_host_target_manifest(config)
     targets = manifest.by_name()
@@ -7445,7 +7326,7 @@ def _fleet_host_checks(
             continue
         facts = fleet_hosts[name]
         if name not in targets:
-            console.print(
+            common.console.print(
                 f"{name} is not in hosts.toml; rerun `ft infra aws-test-fleet apply` "
                 "to import it"
             )
@@ -7490,7 +7371,7 @@ def _fleet_host_checks(
             )
         )
     if not checks:
-        console.print(f"no fleet hosts match {selector!r}")
+        common.console.print(f"no fleet hosts match {selector!r}")
         raise typer.Exit(code=1)
     return checks
 
@@ -7574,18 +7455,18 @@ def infra_aws_test_fleet_check(
     is logged under the XDG state directory.
     """
     started_at = time.strftime("%Y%m%d-%H%M%S")
-    log_dir = _dev_fortress_state_root() / "fleet-runs" / started_at
+    log_dir = common.dev_fortress_state_root() / "fleet-runs" / started_at
     checks = _fleet_host_checks(selector, ref=ref, config=config, log_dir=log_dir)
-    console.print(
+    common.console.print(
         f"checking {len(checks)} fleet host(s) against "
         f"{ref or 'main'}; logs in {log_dir}"
     )
 
     lock = threading.Lock()
-    if console.is_terminal:
+    if common.console.is_terminal:
         with Live(
             get_renderable=lambda: _fleet_check_table(checks),
-            console=console,
+            console=common.console,
             refresh_per_second=2,
         ):
             run_fleet_checks(
@@ -7598,22 +7479,24 @@ def infra_aws_test_fleet_check(
             if not check.phase:
                 return
             with lock:
-                console.print(
+                common.console.print(
                     f"{check.host}: {check.status} {check.phase} "
                     f"{format_duration(check.elapsed())}"
                 )
 
         run_fleet_checks(checks, timeout_seconds=timeout_minutes * 60, on_update=report)
-        console.print(_fleet_check_table(checks))
+        common.console.print(_fleet_check_table(checks))
 
     if markdown:
         # Plain output: Rich would wrap the rows and break the table.
         typer.echo(markdown_summary(checks))
     failed = [check.host for check in checks if check.status != PASSED]
     if failed:
-        console.print(f"[red]failed:[/red] {', '.join(failed)}; logs in {log_dir}")
+        common.console.print(
+            f"[red]failed:[/red] {', '.join(failed)}; logs in {log_dir}"
+        )
         raise typer.Exit(code=1)
-    console.print(f"[green]all {len(checks)} fleet checks passed[/green]")
+    common.console.print(f"[green]all {len(checks)} fleet checks passed[/green]")
 
 
 @aws_disposable_ubuntu_capacity_app.command("select")
@@ -8001,7 +7884,7 @@ def infra_aws_disposable_ubuntu_capacity_select(
             param_hint="--market",
         )
     if shutil.which("aws") is None:
-        console.print("aws CLI not found in PATH")
+        common.console.print("aws CLI not found in PATH")
         raise typer.Exit(code=1)
 
     selector_script = _disposable_ubuntu_capacity_selector_script()
@@ -8078,7 +7961,7 @@ def infra_aws_disposable_ubuntu_capacity_select(
     if write_tfvars:
         command.extend(["--write-tfvars", str(tfvars_path)])
 
-    exit_code = _run_streaming_command(command).returncode
+    exit_code = common.run_streaming_command(command).returncode
     if exit_code != 0:
         raise typer.Exit(code=exit_code)
     if (
@@ -8126,7 +8009,7 @@ def deploy_init(
             "--dev-repo-url",
             help="Git URL for the dev-container-fortress checkout.",
         ),
-    ] = DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL,
+    ] = common.DEFAULT_DEV_CONTAINER_FORTRESS_REPO_URL,
     dev_branch: Annotated[
         str,
         typer.Option(
@@ -8140,7 +8023,7 @@ def deploy_init(
             "--shell-config-repo-url",
             help="Git URL for the shell-config checkout.",
         ),
-    ] = DEFAULT_SHELL_CONFIG_REPO_URL,
+    ] = common.DEFAULT_SHELL_CONFIG_REPO_URL,
     shell_config_branch: Annotated[
         str,
         typer.Option(
@@ -8179,9 +8062,11 @@ def deploy_init(
         quiet=json_output,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     elif bool(report["success"]):
-        console.print(f"initialized {resolved_target.name} -> {workspace_parent}")
+        common.console.print(
+            f"initialized {resolved_target.name} -> {workspace_parent}"
+        )
     if not bool(report["success"]):
         raise typer.Exit(code=1)
 
@@ -8275,9 +8160,9 @@ def deploy_sync(
         quiet=json_output,
     )
     if json_output:
-        _json_dump(report)
+        common.json_dump(report)
     elif bool(report["success"]):
-        console.print(f"synced {resolved_target.name} -> {remote_root}")
+        common.console.print(f"synced {resolved_target.name} -> {remote_root}")
     if not bool(report["success"]):
         raise typer.Exit(code=1)
 
@@ -8505,7 +8390,7 @@ def host_ssh_config(
             identity_file=identity_file,
             known_hosts_file=known_hosts_file,
         )
-        console.print(f"wrote ssh config include: {written_path}")
+        common.console.print(f"wrote ssh config include: {written_path}")
     else:
         typer.echo(
             _render_host_ssh_config(
@@ -8523,7 +8408,7 @@ def host_ssh_config(
                 _windows_openssh_path(effective_include_path) if windows else None
             ),
         )
-        console.print(f"ensured ssh config include: {effective_ssh_config_path}")
+        common.console.print(f"ensured ssh config include: {effective_ssh_config_path}")
 
 
 @host_app.command("ssh-key")
@@ -8555,9 +8440,9 @@ def host_ssh_key(
     )
     created, key_path = _ensure_managed_host_ssh_key(resolved_target)
     if created:
-        console.print(f"generated ssh key: {key_path}")
+        common.console.print(f"generated ssh key: {key_path}")
     else:
-        console.print(f"ssh key already present: {key_path}")
+        common.console.print(f"ssh key already present: {key_path}")
 
 
 @host_app.command("ssh-key-enroll")
@@ -8590,7 +8475,9 @@ def host_ssh_key_enroll(
         command_name="ssh-key-enroll",
     )
     public_key_path = _enroll_managed_host_ssh_key(resolved_target)
-    console.print(f"enrolled public key for {resolved_target.name}: {public_key_path}")
+    common.console.print(
+        f"enrolled public key for {resolved_target.name}: {public_key_path}"
+    )
 
 
 @host_app.command("ssh")
@@ -8650,7 +8537,7 @@ def host_ssh(
         )
     else:
         if target is None:
-            console.print("target is required unless --interactive is used")
+            common.console.print("target is required unless --interactive is used")
             raise typer.Exit(code=2)
         resolved_target = _resolve_single_host_target(
             target, manifest, command_name="ssh"
@@ -8797,7 +8684,7 @@ def host_validate(
         resolved_targets = _interactive_select_host_targets(candidate_targets)
     else:
         if target is None:
-            console.print("target is required unless --interactive is used")
+            common.console.print("target is required unless --interactive is used")
             raise typer.Exit(code=2)
         resolved_targets = _resolve_host_targets(target, manifest)
     results: list[dict[str, object]] = []
@@ -8813,7 +8700,7 @@ def host_validate(
         success = success and target_success
 
     if json_output:
-        _json_dump(
+        common.json_dump(
             {
                 "config": str(resolved_path),
                 "targets": results,
@@ -8933,8 +8820,8 @@ def options_list(ctx: typer.Context) -> None:
     for option in CATALOG:
         enabled = "[green]yes[/green]" if option.name in selection.names else "-"
         table.add_row(enabled, option.name, option.summary)
-    console.print(table)
-    console.print(
+    common.console.print(table)
+    common.console.print(
         f"Saved selection: {options_config_path()}. Change it with `ft options pick`, "
         "or pass --options to `ft host bootstrap` for one run.",
         highlight=False,
@@ -8959,11 +8846,11 @@ def devcontainer_render(
     Mounts, start steps, and option environment come from the table that
     ft workspace uses, and build-arg defaults from the target Dockerfiles.
     """
-    repo_root = _repo_root()
+    repo_root = common.repo_root()
     try:
         rendered = render_all(repo_root)
     except (OSError, ValueError) as error:
-        console.print(f"[red]devcontainer render failed:[/red] {error}")
+        common.console.print(f"[red]devcontainer render failed:[/red] {error}")
         raise typer.Exit(code=1) from error
     if not _apply_rendered_files(
         rendered,
@@ -8972,7 +8859,7 @@ def devcontainer_render(
         fix_hint="run `ft devcontainer render` and commit the result",
     ):
         raise typer.Exit(code=1)
-    console.print("devcontainer definitions are up to date")
+    common.console.print("devcontainer definitions are up to date")
 
 
 @devcontainer_app.command("browser-bridge")
@@ -9030,16 +8917,16 @@ def _apply_rendered_files(
     if check:
         stale = stale_files(files)
         for path in stale:
-            console.print(
+            common.console.print(
                 f"[red]stale:[/red] {path.relative_to(base)}",
                 highlight=False,
                 soft_wrap=True,
             )
         if stale:
-            console.print(fix_hint, highlight=False, soft_wrap=True)
+            common.console.print(fix_hint, highlight=False, soft_wrap=True)
         return not stale
     for path in write_files(files):
-        console.print(
+        common.console.print(
             f"wrote {path.relative_to(base)}", highlight=False, soft_wrap=True
         )
     return True
@@ -9078,7 +8965,7 @@ def _render_workbench_file(toml_path: Path, *, check: bool) -> bool:
             definition, toml_path, _load_workspace_profile_manifest()
         )
     except (OSError, ValueError) as error:
-        console.print(
+        common.console.print(
             f"[red]workbench render failed:[/red] {error}",
             highlight=False,
             soft_wrap=True,
@@ -9089,7 +8976,7 @@ def _render_workbench_file(toml_path: Path, *, check: bool) -> bool:
     # would, so --check inspects the file on disk as well as comparing it.
     violations = rendered_guardrail_violations(directory) if check else []
     for violation in violations:
-        console.print(
+        common.console.print(
             f"[red]guardrail:[/red] {violation}", highlight=False, soft_wrap=True
         )
     if not _apply_rendered_files(
@@ -9101,7 +8988,7 @@ def _render_workbench_file(toml_path: Path, *, check: bool) -> bool:
         return False
     if violations:
         return False
-    console.print(
+    common.console.print(
         f"workbench {definition.name}: {directory}", highlight=False, soft_wrap=True
     )
     return True
@@ -9122,14 +9009,14 @@ def _workbench_files(workbench: str | None) -> list[Path]:
     if workbench is not None:
         path = workbench_path(workbench)
         if not path.is_file():
-            console.print(
+            common.console.print(
                 f"[red]no workbench file:[/red] {path}", highlight=False, soft_wrap=True
             )
             raise typer.Exit(code=1)
         return [path]
     paths = sorted(workbench_config_dir().glob("*.toml"))
     if not paths:
-        console.print(
+        common.console.print(
             f"no workbenches in {workbench_config_dir()}; create one with "
             "`ft workbench init <name> --repo <url>`",
             highlight=False,
@@ -9203,7 +9090,7 @@ def workbench_init(
     """
     toml_path = workbench_config_dir() / f"{name}.toml"
     if toml_path.exists() and not force:
-        console.print(
+        common.console.print(
             f"[red]workbench already exists:[/red] {toml_path}; edit it, or pass "
             "--force to overwrite",
             highlight=False,
@@ -9223,17 +9110,17 @@ def workbench_init(
             repos=repo or [],
         )
     except ValueError as error:
-        console.print(
+        common.console.print(
             f"[red]invalid workbench:[/red] {error}", highlight=False, soft_wrap=True
         )
         raise typer.Exit(code=1) from error
     toml_path.parent.mkdir(parents=True, exist_ok=True)
     toml_path.write_text(workbench_toml(definition), encoding="utf-8")
-    console.print(f"wrote {toml_path}", highlight=False, soft_wrap=True)
+    common.console.print(f"wrote {toml_path}", highlight=False, soft_wrap=True)
     if not _render_workbench_file(toml_path, check=False):
         raise typer.Exit(code=1)
     folder = workbench_directory(definition, toml_path)
-    console.print(
+    common.console.print(
         "next:\n"
         f"  ft workbench clone {name}\n"
         f"  code {folder}            # then Reopen in Container\n"
@@ -9293,7 +9180,7 @@ def workbench_clone(
         try:
             definition = load_workbench(toml_path)
         except (OSError, ValueError) as error:
-            console.print(f"[red]{error}[/red]", highlight=False, soft_wrap=True)
+            common.console.print(f"[red]{error}[/red]", highlight=False, soft_wrap=True)
             failed = True
             continue
         repos_dir = workbench_directory(definition, toml_path) / "repos"
@@ -9301,13 +9188,15 @@ def workbench_clone(
         for url in definition.repos:
             destination = repos_dir / repo_dir_name(url)
             if destination.exists():
-                console.print(
+                common.console.print(
                     f"present: {destination}", highlight=False, soft_wrap=True
                 )
                 continue
-            result = _run_streaming_command(["git", "clone", url, str(destination)])
+            result = common.run_streaming_command(
+                ["git", "clone", url, str(destination)]
+            )
             if result.returncode != 0:
-                console.print(
+                common.console.print(
                     f"[red]clone failed:[/red] {url}", highlight=False, soft_wrap=True
                 )
                 failed = True
@@ -9326,7 +9215,9 @@ def workbench_list() -> None:
     """
     paths = sorted(workbench_config_dir().glob("*.toml"))
     if not paths:
-        console.print(f"no workbenches in {workbench_config_dir()}", highlight=False)
+        common.console.print(
+            f"no workbenches in {workbench_config_dir()}", highlight=False
+        )
         return
     table = Table("name", "folder", "profile", "options", "repos")
     for toml_path in paths:
@@ -9344,7 +9235,7 @@ def workbench_list() -> None:
             ", ".join(definition.options) or "none",
             str(len(definition.repos)),
         )
-    console.print(table)
+    common.console.print(table)
 
 
 @options_app.command("add")
@@ -9365,10 +9256,10 @@ def options_add(
         added = parse_option_names(names)
         combined = parse_option_names([*(load_saved_options() or ()), *added])
     except ValueError as error:
-        console.print(f"[red]{escape(str(error))}[/red]", highlight=False)
+        common.console.print(f"[red]{escape(str(error))}[/red]", highlight=False)
         raise typer.Exit(code=2) from error
     path = save_options(combined)
-    console.print(
+    common.console.print(
         f"saved options: {', '.join(combined) or 'none'} -> {path}", highlight=False
     )
 
@@ -9376,8 +9267,8 @@ def options_add(
 @options_app.command("pick")
 def options_pick() -> None:
     """Choose optional components in a checkbox picker and save the selection."""
-    if not _interactive_terminal():
-        console.print(
+    if not common.interactive_terminal():
+        common.console.print(
             "ft options pick needs a terminal; edit "
             f"{options_config_path()} or pass --options instead",
             highlight=False,
@@ -9395,17 +9286,19 @@ def options_pick() -> None:
             allow_empty=True,
         )
         if selected is None:
-            console.print("cancelled; the saved selection is unchanged")
+            common.console.print("cancelled; the saved selection is unchanged")
             raise typer.Exit(code=1)
         try:
             names = parse_option_names(selected)
         except ValueError as error:
-            console.print(f"[yellow]{error}[/yellow]; pick again", highlight=False)
+            common.console.print(
+                f"[yellow]{error}[/yellow]; pick again", highlight=False
+            )
             preselected = tuple(selected)
             continue
         break
     path = save_options(names)
-    console.print(
+    common.console.print(
         f"saved options: {', '.join(names) or 'none'} -> {path}", highlight=False
     )
 
@@ -9420,7 +9313,7 @@ def completion_show(
     ] = "zsh",
 ) -> None:
     """Print ft shell completion source for one supported shell."""
-    console.print(_generate_ft_completion_source(shell), end="")
+    common.console.print(_generate_ft_completion_source(shell), end="")
 
 
 @completion_app.command("path")
@@ -9529,11 +9422,6 @@ def doctor(
         raise typer.Exit(code=1)
 
 
-def _stdin_is_interactive() -> bool:
-    """Return whether stdin is a terminal that can answer prompts."""
-    return sys.stdin.isatty()
-
-
 def _prompt_identity_field(label: str, default: str) -> str:
     """Prompt for one Git identity field, allowing an empty answer to skip.
 
@@ -9546,14 +9434,16 @@ def _prompt_identity_field(label: str, default: str) -> str:
     """
     is_email = label.endswith("email")
     if is_email:
-        identity_console.print(f"[dim]{NOREPLY_HINT}[/dim]")
+        common.identity_console.print(f"[dim]{NOREPLY_HINT}[/dim]")
     while True:
         answer: str = typer.prompt(
             f"{label} (Enter to skip)", default=default, show_default=bool(default)
         )
         if not is_email or not answer.strip() or validate_email(answer.strip()):
             return answer
-        identity_console.print(f"[red]not an email address:[/red] {escape(answer)}")
+        common.identity_console.print(
+            f"[red]not an email address:[/red] {escape(answer)}"
+        )
 
 
 @app.command("identity")
@@ -9598,15 +9488,17 @@ def identity(
     non-interactive run skips with the manual commands instead of blocking.
     """
     if shutil.which("git") is None:
-        identity_console.print("[red]git is not installed[/red]")
+        common.identity_console.print("[red]git is not installed[/red]")
         raise typer.Exit(code=1)
     if login is not None and login not in FORGE_LOGINS:
-        identity_console.print(
+        common.identity_console.print(
             f"[red]unknown forge:[/red] {escape(str(login))} (expected github or gitlab)"
         )
         raise typer.Exit(code=2)
     if email and not validate_email(email.strip()):
-        identity_console.print(f"[red]not an email address:[/red] {escape(email)}")
+        common.identity_console.print(
+            f"[red]not an email address:[/red] {escape(email)}"
+        )
         raise typer.Exit(code=2)
     if local:
         inside = subprocess.run(
@@ -9615,14 +9507,14 @@ def identity(
             check=False,
         )
         if inside.returncode != 0:
-            identity_console.print(
+            common.identity_console.print(
                 "[red]--local needs to run inside a Git checkout[/red]"
             )
             raise typer.Exit(code=1)
 
     scope = "this checkout" if local else "global"
     current = read_identity(local=local)
-    interactive = prompt and _stdin_is_interactive()
+    interactive = prompt and common.stdin_is_interactive()
     resolved = resolve_identity(
         current,
         name=name,
@@ -9631,20 +9523,20 @@ def identity(
     )
 
     if not resolved.complete:
-        identity_console.print(
+        common.identity_console.print(
             f"[yellow]Git identity not set ({scope}); skipping.[/yellow] Set it with:"
         )
         for command in manual_identity_commands(local=local):
-            identity_console.print(f"  {escape(command)}")
-        identity_console.print(f"[dim]{NOREPLY_HINT}[/dim]")
+            common.identity_console.print(f"  {escape(command)}")
+        common.identity_console.print(f"[dim]{NOREPLY_HINT}[/dim]")
     elif resolved == current:
-        identity_console.print(f"Git identity ({scope}): {escape(str(current))}")
+        common.identity_console.print(f"Git identity ({scope}): {escape(str(current))}")
     else:
         write_identity(resolved, local=local)
         previous = (
             f" (was {escape(str(current))})" if current.name or current.email else ""
         )
-        identity_console.print(
+        common.identity_console.print(
             f"[green]Set Git identity ({scope}):[/green] {escape(str(resolved))}{previous}"
         )
 
@@ -9652,20 +9544,20 @@ def identity(
         return
     cli_name = FORGE_LOGINS[login][0]
     if not forge_cli_available(login):
-        identity_console.print(
+        common.identity_console.print(
             f"[yellow]{cli_name} is not installed; skipping the {login} login.[/yellow]"
         )
         return
     if forge_logged_in(login):
-        identity_console.print(f"Already logged in to {login} with {cli_name}.")
+        common.identity_console.print(f"Already logged in to {login} with {cli_name}.")
         return
-    if not _stdin_is_interactive():
-        identity_console.print(
+    if not common.stdin_is_interactive():
+        common.identity_console.print(
             f"[yellow]The {login} login needs a terminal; run `{cli_name} auth login` later.[/yellow]"
         )
         return
     if not run_forge_login(login):
-        identity_console.print(
+        common.identity_console.print(
             f"[yellow]The {login} login did not finish; run `{cli_name} auth login` later.[/yellow]"
         )
 

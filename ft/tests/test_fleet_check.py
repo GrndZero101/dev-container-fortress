@@ -175,7 +175,7 @@ def test_fleet_installer_pins_a_branch_to_its_commit(monkeypatch: object) -> Non
     """A branch ref is fetched by SHA so a cached branch copy is never used."""
     sha = "0123456789abcdef0123456789abcdef01234567"
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(
             command, 0, stdout=f"{sha}\trefs/heads/feat/x\n", stderr=""
         ),
@@ -190,7 +190,7 @@ def test_fleet_installer_pins_a_branch_to_its_commit(monkeypatch: object) -> Non
 def test_fleet_installer_rejects_an_unpushed_ref(monkeypatch: object) -> None:
     """A ref the remote does not have fails with a clear hint."""
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
 

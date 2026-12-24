@@ -16,6 +16,7 @@ import pytest
 import typer
 from ft.cli import (
     TEST_FLEET_NAME,
+    _build_workspace_profile,
     _container_host_ssh_public_key_path,
     _default_windows_ssh_dir,
     _deploy_rsync_command,
@@ -23,16 +24,26 @@ from ft.cli import (
     _ensure_container_target_running,
     _host_target_manifest_toml,
     _host_zsh_text,
-    _last_non_empty_line,
+    _init_test_workspace_secrets,
+    _load_workspace_profile_manifest,
     _parse_ansible_play_recap,
+    _relative_build_context_path,
     _require_supported_container_architecture,
     _resolve_container_targets,
     _resolve_host_targets,
     _resolve_single_container_target,
     _stage_local_shell_config,
     _up_single_container_target,
+    _up_workspace_profile,
     _upsert_host_targets,
+    _validate_workspace_auth_runtime,
+    _validate_workspace_profile,
     _windows_openssh_path,
+    _workspace_auth_checks,
+    _workspace_layer_command_checks,
+    _workspace_persisted_container_path,
+    _workspace_profile_names,
+    _workspace_shell_config_resolution,
     app,
 )
 from ft.installer import build_plan, install_tool
@@ -45,6 +56,8 @@ from ft.models import (
 )
 from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
+
+from ft import common
 
 runner = CliRunner()
 
@@ -360,7 +373,7 @@ def test_host_ssh_runs_a_remote_command(tmp_path: Path, monkeypatch: object) -> 
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command, env=None: (
             calls.append(command)
             or subprocess.CompletedProcess(command, 7, stdout="", stderr="")
@@ -545,9 +558,9 @@ tags = ["ssh", "ubuntu", "cloud", "disposable"]
         }
     }
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(
             command, 0, stdout=json.dumps(payload), stderr=""
         ),
@@ -600,9 +613,9 @@ tags = ["ssh", "ubuntu", "cloud", "disposable"]
         }
     }
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(
             command, 0, stdout=json.dumps(payload), stderr=""
         ),
@@ -642,7 +655,7 @@ def test_infra_aws_disposable_ubuntu_plan_injects_tf_vars(
     public_key_path.write_text("ssh-ed25519 AAAATEST dev-fortress-ec2-dev\n")
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
         "ft.cli._ensure_managed_ssh_public_key_for_name",
         lambda target_name, seed_config_path: public_key_path,
@@ -656,7 +669,7 @@ def test_infra_aws_disposable_ubuntu_plan_injects_tf_vars(
         calls.append((command, env))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -691,7 +704,7 @@ def test_infra_aws_disposable_ubuntu_apply_auto_imports_target(
     calls: list[list[str]] = []
     import_calls: list[tuple[Path, Path | None]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
         "ft.cli._ensure_managed_ssh_public_key_for_name",
         lambda target_name, seed_config_path: public_key_path,
@@ -716,7 +729,7 @@ def test_infra_aws_disposable_ubuntu_apply_auto_imports_target(
             "total_targets": 1,
         }
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
     monkeypatch.setattr("ft.cli._import_terraform_host_targets", fake_import)
 
     result = runner.invoke(
@@ -770,9 +783,9 @@ def test_infra_aws_test_fleet_apply_targets_the_fleet_stack(
             "total_targets": 1,
         }
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr("ft.cli._ensure_managed_ssh_public_key_for_name", fake_key)
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
     monkeypatch.setattr("ft.cli._import_terraform_host_targets", fake_import)
     prune_calls: list[set[str]] = []
     monkeypatch.setattr(
@@ -934,9 +947,9 @@ tags = ["ssh", "{os}", "cloud", "disposable"]
         }
     }
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/terraform")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(
             command, 0, stdout=json.dumps(payload), stderr=""
         ),
@@ -974,7 +987,7 @@ def test_infra_aws_disposable_ubuntu_capacity_select_wraps_stack_script(
     """Capacity select should delegate to the stack-local selector script."""
     calls: list[list[str]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
@@ -988,7 +1001,7 @@ def test_infra_aws_disposable_ubuntu_capacity_select_wraps_stack_script(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -1044,7 +1057,7 @@ def test_capacity_select_without_selection_options_does_not_update_last(
     """Operational options alone should not update the special last preset."""
     calls: list[list[str]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
@@ -1058,7 +1071,7 @@ def test_capacity_select_without_selection_options_does_not_update_last(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -1086,7 +1099,7 @@ def test_capacity_select_saves_named_preset(
     """Capacity select should save effective selector inputs as a named preset."""
     calls: list[list[str]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
         lambda: tmp_path / "capacity-presets",
@@ -1100,7 +1113,7 @@ def test_capacity_select_saves_named_preset(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -1182,7 +1195,7 @@ def test_capacity_select_loads_preset_and_applies_cli_overrides(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
         lambda: presets_dir,
@@ -1196,7 +1209,7 @@ def test_capacity_select_loads_preset_and_applies_cli_overrides(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -1263,7 +1276,7 @@ def test_capacity_select_last_loads_last_preset(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._default_disposable_ubuntu_capacity_presets_dir",
         lambda: presets_dir,
@@ -1277,7 +1290,7 @@ def test_capacity_select_last_loads_last_preset(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2277,7 +2290,7 @@ def test_default_windows_ssh_dir_handles_interop_exec_errors(
 ) -> None:
     """Windows SSH dir detection should tolerate unusable Windows interop commands."""
     monkeypatch.delenv("USERPROFILE", raising=False)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     def fake_run(
         command: list[str],
@@ -2295,7 +2308,7 @@ def test_default_windows_ssh_dir_handles_interop_exec_errors(
             stderr="",
         )
 
-    monkeypatch.setattr("ft.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
 
     assert _default_windows_ssh_dir() == Path("/mnt/c/Users/actual.windows/.ssh")
 
@@ -2318,7 +2331,7 @@ def test_host_ssh_runs_with_managed_key_and_known_hosts(
     private_key_path.write_text("private", encoding="utf-8")
     calls: list[list[str]] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ssh")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2333,7 +2346,7 @@ def test_host_ssh_runs_with_managed_key_and_known_hosts(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2356,7 +2369,7 @@ def test_host_ssh_fails_when_managed_key_is_missing(
     """Host ssh should fail clearly when the managed SSH key is missing."""
     config_path = _write_host_config(tmp_path)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ssh")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
 
     result = runner.invoke(
         app,
@@ -2386,7 +2399,7 @@ def test_host_ssh_auto_starts_matching_docker_target(
     calls: list[list[str]] = []
     up_calls: list[str] = []
 
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ssh")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2404,7 +2417,7 @@ def test_host_ssh_auto_starts_matching_docker_target(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2469,7 +2482,7 @@ def test_deploy_rsync_command_excludes_state_and_uses_managed_ssh(
     private_key_path.write_text("private", encoding="utf-8")
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2514,7 +2527,7 @@ def test_deploy_init_clones_dev_and_shell_config(
     calls: list[list[str]] = []
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2529,7 +2542,7 @@ def test_deploy_init_clones_dev_and_shell_config(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2575,7 +2588,7 @@ def test_deploy_init_supports_workspace_parent_override(
     calls: list[list[str]] = []
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2590,7 +2603,7 @@ def test_deploy_init_supports_workspace_parent_override(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2633,7 +2646,7 @@ def test_deploy_sync_mirrors_dev_and_shell_config(
     calls: list[list[str]] = []
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2648,7 +2661,7 @@ def test_deploy_sync_mirrors_dev_and_shell_config(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2698,7 +2711,7 @@ def test_deploy_sync_requires_shell_config_checkout_by_default(
     private_key_path.write_text("private", encoding="utf-8")
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2739,7 +2752,7 @@ def test_deploy_exec_runs_from_remote_dev_checkout(
     calls: list[list[str]] = []
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
         "ft.cli._refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
@@ -2754,7 +2767,7 @@ def test_deploy_exec_runs_from_remote_dev_checkout(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
 
     result = runner.invoke(
         app,
@@ -2831,13 +2844,13 @@ def test_host_zsh_text_uses_remote_zsh_for_ssh_targets(
     calls: list[list[str]] = []
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ssh")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
 
     def fake_run_command(command: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="ready\n", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run_command)
+    monkeypatch.setattr("ft.common.run_command", fake_run_command)
 
     ok, output = _host_zsh_text(
         target,
@@ -3019,7 +3032,6 @@ def test_workspace_status_defaults_to_all_profiles(monkeypatch: object) -> None:
 
 def test_workspace_profile_manifest_includes_named_profiles() -> None:
     """The repo-owned workspace manifest should expose the initial profile set."""
-    from ft.cli import _load_workspace_profile_manifest, _workspace_profile_names
 
     assert _workspace_profile_names() == [
         "ubuntu-base",
@@ -3050,10 +3062,6 @@ def test_workspace_profile_manifest_includes_named_profiles() -> None:
 
 def test_workspace_persisted_mounts_never_hide_the_image_data_root() -> None:
     """No profile mount may cover the image-owned XDG data root wholesale."""
-    from ft.cli import (
-        _load_workspace_profile_manifest,
-        _workspace_persisted_container_path,
-    )
 
     manifest = _load_workspace_profile_manifest()
     for profile in manifest.profiles.values():
@@ -3065,7 +3073,6 @@ def test_workspace_persisted_mounts_never_hide_the_image_data_root() -> None:
 
 def test_workspace_forge_mounts_target_the_cli_config_dirs() -> None:
     """The gh and glab mounts cover the directories the CLIs actually use."""
-    from ft.cli import _workspace_persisted_container_path
 
     assert _workspace_persisted_container_path("gh") == "/home/vscode/.config/gh"
     assert (
@@ -3077,11 +3084,10 @@ def test_validate_workspace_profile_fails_when_ft_does_not_run(
     monkeypatch: object,
 ) -> None:
     """Workspace validation should fail when the image toolchain is broken."""
-    from ft.cli import _validate_workspace_profile
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
     monkeypatch.setattr(
@@ -3171,8 +3177,8 @@ def test_workspace_pull_tags_published_image_for_host_architecture(
         captured.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(app, ["workspace", "pull", "ubuntu-full"])
 
@@ -3194,7 +3200,7 @@ def test_workspace_pull_fails_without_published_image(
 ) -> None:
     """A profile CI does not publish points to a local build instead."""
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: pytest.fail("docker should not run"),
     )
 
@@ -3210,11 +3216,11 @@ def test_workspace_pull_hints_local_build_when_pull_fails(
 ) -> None:
     """A failed pull, such as a missing architecture, suggests the local build."""
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: subprocess.CompletedProcess(command, 1, stdout="", stderr=""),
     )
     monkeypatch.setattr(
-        "ft.cli._run_command", lambda command: pytest.fail("tag should not run")
+        "ft.common.run_command", lambda command: pytest.fail("tag should not run")
     )
 
     result = runner.invoke(app, ["workspace", "pull", "ubuntu-full"])
@@ -3228,7 +3234,6 @@ def test_build_workspace_profile_forwards_image_build_layer_args(
     monkeypatch: object,
 ) -> None:
     """Workspace build should pass image-build layer args through to Docker."""
-    from ft.cli import _build_workspace_profile
     from ft.models import WorkspaceProfileDefinition
 
     calls: list[dict[str, object]] = []
@@ -3285,7 +3290,6 @@ def test_build_workspace_profile_forwards_image_build_layer_args(
 
 def test_build_workspace_profile_forwards_os_release(monkeypatch: object) -> None:
     """A profile os_release should select the base image release at build time."""
-    from ft.cli import _build_workspace_profile
     from ft.models import WorkspaceProfileDefinition
 
     calls: list[dict[str, object]] = []
@@ -3523,11 +3527,10 @@ def test_validate_workspace_auth_runtime_reports_secrets_readiness(
     monkeypatch: object,
 ) -> None:
     """Secrets auth validation should distinguish mounted and initialized state."""
-    from ft.cli import _validate_workspace_auth_runtime
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
 
@@ -3607,7 +3610,6 @@ def test_workspace_secrets_init_test_creates_disposable_state(
     monkeypatch: object,
 ) -> None:
     """Disposable secrets bootstrap should initialize missing test state."""
-    from ft.cli import _init_test_workspace_secrets
     from ft.models import WorkspaceProfileDefinition
 
     reports = [
@@ -3678,7 +3680,6 @@ def test_workspace_secrets_init_test_refuses_existing_state(
     monkeypatch: object,
 ) -> None:
     """Disposable secrets bootstrap should not overwrite existing state by default."""
-    from ft.cli import _init_test_workspace_secrets
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.setattr("ft.cli._workspace_exists", lambda profile_name: True)
@@ -3718,7 +3719,6 @@ def test_workspace_secrets_init_test_force_uses_alias_safe_cleanup(
     monkeypatch: object,
 ) -> None:
     """Forced disposable bootstrap should bypass shell aliases during cleanup."""
-    from ft.cli import _init_test_workspace_secrets
     from ft.models import WorkspaceProfileDefinition
 
     reports = [
@@ -3851,7 +3851,6 @@ def test_workspace_mount_plan_supports_json_output(
 
 def test_workspace_shell_config_resolution_explicit(tmp_path: Path) -> None:
     """Explicit shell-config checkouts should resolve with clear provenance."""
-    from ft.cli import _workspace_shell_config_resolution
 
     shell_config_checkout = tmp_path / "shell-config"
     shell_config_checkout.mkdir()
@@ -3865,7 +3864,6 @@ def test_workspace_shell_config_resolution_explicit(tmp_path: Path) -> None:
 
 def test_workspace_shell_config_resolution_missing_default(monkeypatch: object) -> None:
     """Missing default shell-config checkouts should produce actionable detail."""
-    from ft.cli import _workspace_shell_config_resolution
 
     monkeypatch.setattr("ft.cli._workspace_default_shell_config_checkout", lambda: None)
 
@@ -3880,7 +3878,6 @@ def test_workspace_auth_checks_reflect_profile_mounts(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     """Workspace auth checks should reflect the profile's persisted mount policy."""
-    from ft.cli import _workspace_auth_checks
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
@@ -3888,7 +3885,7 @@ def test_workspace_auth_checks_reflect_profile_mounts(
     monkeypatch.delenv("BROWSER", raising=False)
     monkeypatch.delenv("GH_BROWSER", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
     gh_path = (
         tmp_path
         / "state"
@@ -3919,7 +3916,6 @@ def test_workspace_auth_checks_reflect_profile_mounts(
 
 def test_workspace_auth_checks_honor_browser_env(monkeypatch: object) -> None:
     """Workspace auth checks should report explicit browser env overrides."""
-    from ft.cli import _workspace_auth_checks
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
@@ -3942,7 +3938,6 @@ def test_workspace_auth_checks_report_wsl_browser_strategy(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     """Workspace auth checks should describe the WSL browser-launch strategy."""
-    from ft.cli import _workspace_auth_checks
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
@@ -3974,7 +3969,6 @@ def test_workspace_auth_checks_report_secrets_baseline(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     """Workspace auth checks should report the first-pass secrets baseline."""
-    from ft.cli import _workspace_auth_checks
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
@@ -3998,7 +3992,6 @@ def test_workspace_auth_checks_warn_when_secrets_mounts_are_missing(
     monkeypatch: object,
 ) -> None:
     """Secrets profiles should warn if runtime GPG or pass mounts are omitted."""
-    from ft.cli import _workspace_auth_checks
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
@@ -4021,7 +4014,6 @@ def test_workspace_layer_command_checks_include_gitforge_commands(
     monkeypatch: object,
 ) -> None:
     """Gitforge image-build layers should require forge CLIs and xdg-open at validation time."""
-    from ft.cli import _workspace_layer_command_checks
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
@@ -4059,7 +4051,6 @@ def test_workspace_layer_command_checks_include_aws_command(
     monkeypatch: object,
 ) -> None:
     """AWS image-build layers should require the AWS CLI at validation time."""
-    from ft.cli import _workspace_layer_command_checks
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
@@ -4097,7 +4088,6 @@ def test_workspace_layer_command_checks_include_secrets_commands(
     monkeypatch: object,
 ) -> None:
     """Secrets image-build layers should require GPG and pass at validation time."""
-    from ft.cli import _workspace_layer_command_checks
     from ft.models import WorkspaceProfileDefinition, WorkspaceProfileManifest
 
     monkeypatch.setattr(
@@ -4135,7 +4125,6 @@ def test_workspace_up_configures_wsl_browser_bridge(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     """Workspace up should mount Windows interop and default browser envs on WSL hosts."""
-    from ft.cli import _up_workspace_profile
     from ft.models import WorkspaceProfileDefinition
 
     commands: list[list[str]] = []
@@ -4194,9 +4183,9 @@ def test_workspace_up_configures_wsl_browser_bridge(
             return subprocess.CompletedProcess(command, 0, stdout="cid\n", stderr="")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: subprocess.CompletedProcess(command, 0),
     )
 
@@ -4253,14 +4242,13 @@ def test_workspace_up_installs_selected_claude_code(
     installs: bool,
 ) -> None:
     """Workspace up should persist and install Claude Code only when selected."""
-    from ft.cli import _up_workspace_profile
     from ft.models import WorkspaceProfileDefinition
     from ft.options import OptionSelection
 
     commands: list[list[str]] = []
     streamed: list[list[str]] = []
     monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
-    monkeypatch.setattr("ft.cli._host_runs_under_wsl", lambda: False)
+    monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
         "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
@@ -4268,9 +4256,9 @@ def test_workspace_up_installs_selected_claude_code(
         "ft.cli._workspace_host_checkout_mounts",
         lambda checkout: [(tmp_path / "repo", "/workspace/dev-container-fortress")],
     )
-    monkeypatch.setattr("ft.cli._run_command", _fake_workspace_up_run(commands))
+    monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run(commands))
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: (
             streamed.append(command) or subprocess.CompletedProcess(command, 0)
         ),
@@ -4312,19 +4300,18 @@ def test_workspace_up_fails_when_claude_code_install_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failed Claude Code install should fail workspace up."""
-    from ft.cli import _up_workspace_profile
     from ft.models import WorkspaceProfileDefinition
     from ft.options import OptionSelection
 
     monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
-    monkeypatch.setattr("ft.cli._host_runs_under_wsl", lambda: False)
+    monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
         "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
     monkeypatch.setattr("ft.cli._workspace_host_checkout_mounts", lambda checkout: [])
-    monkeypatch.setattr("ft.cli._run_command", _fake_workspace_up_run([]))
+    monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run([]))
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: subprocess.CompletedProcess(
             command, 1 if command[-1] == "ft-ensure-claude-code" else 0
         ),
@@ -4348,21 +4335,20 @@ def test_workspace_up_mounts_brew_volume_and_runs_floor(
     started: bool,
 ) -> None:
     """Homebrew targets get a per-profile brew volume and a floor run at start."""
-    from ft.cli import _up_workspace_profile
     from ft.models import WorkspaceProfileDefinition
     from ft.options import OptionSelection
 
     commands: list[list[str]] = []
     streamed: list[list[str]] = []
     monkeypatch.setattr("ft.cli._workspace_state_root", lambda: tmp_path / "state")
-    monkeypatch.setattr("ft.cli._host_runs_under_wsl", lambda: False)
+    monkeypatch.setattr("ft.common.host_runs_under_wsl", lambda: False)
     monkeypatch.setattr(
         "ft.cli._ensure_workspace_host_browser_bridge", lambda profile_name: None
     )
     monkeypatch.setattr("ft.cli._workspace_host_checkout_mounts", lambda checkout: [])
-    monkeypatch.setattr("ft.cli._run_command", _fake_workspace_up_run(commands))
+    monkeypatch.setattr("ft.common.run_command", _fake_workspace_up_run(commands))
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: (
             streamed.append(command) or subprocess.CompletedProcess(command, floor_rc)
         ),
@@ -4393,7 +4379,7 @@ def test_workspace_reset_removes_brew_volume_only_when_asked(
         commands.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
     result = runner.invoke(app, ["workspace", "reset", "ubuntu-base", *args])
 
     assert result.exit_code == 0
@@ -4418,11 +4404,10 @@ def test_validate_workspace_profile_checks_selected_claude_code(
     monkeypatch: pytest.MonkeyPatch, selected: str, checked: bool
 ) -> None:
     """Validation should run Claude Code only when the workspace selected it."""
-    from ft.cli import _validate_workspace_profile
     from ft.models import WorkspaceProfileDefinition
 
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
     monkeypatch.setattr(
@@ -4561,7 +4546,7 @@ def test_doctor_supports_json_output(monkeypatch: object) -> None:
 def test_host_doctor_supports_json_output(tmp_path: Path, monkeypatch: object) -> None:
     """Host doctor should emit structured JSON for configured targets."""
     config_path = _write_host_config(tmp_path)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     result = runner.invoke(
         app,
@@ -4579,7 +4564,7 @@ def test_host_doctor_fails_for_missing_ssh_key(
     """Host doctor should fail clearly when an SSH target key is missing."""
     config_path = _write_host_config(tmp_path)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     result = runner.invoke(
         app,
@@ -4607,7 +4592,7 @@ def test_host_doctor_probe_checks_ssh_reachability(
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text("private\n", encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
         if command[0] == "ssh-keyscan":
@@ -4619,7 +4604,7 @@ def test_host_doctor_probe_checks_ssh_reachability(
             )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(
         app,
@@ -4653,7 +4638,7 @@ def test_host_doctor_probe_refreshes_managed_known_hosts(
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text("private\n", encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
         if command[0] == "ssh-keyscan":
@@ -4665,7 +4650,7 @@ def test_host_doctor_probe_refreshes_managed_known_hosts(
             )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(
         app,
@@ -4709,7 +4694,7 @@ def test_host_doctor_probe_refreshes_managed_known_hosts_for_cloud_target(
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text("private\n", encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
 
     def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
         if command[0] == "ssh-keyscan":
@@ -4721,7 +4706,7 @@ def test_host_doctor_probe_refreshes_managed_known_hosts_for_cloud_target(
             )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(
         app,
@@ -4765,7 +4750,7 @@ def test_host_doctor_probe_auto_starts_matching_docker_target(
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text("private\n", encoding="utf-8")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     up_calls: list[str] = []
 
     def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -4785,7 +4770,7 @@ def test_host_doctor_probe_auto_starts_matching_docker_target(
         lambda target: up_calls.append(target) is None or True,
     )
     monkeypatch.setattr("ft.cli._wait_for_target_ssh_service", lambda target: True)
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(
         app,
@@ -4860,7 +4845,7 @@ def test_host_ssh_key_generates_managed_key(
         )
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(
         app,
@@ -4877,7 +4862,7 @@ def test_host_ssh_key_enroll_installs_public_key(
     """Host ssh-key-enroll should install the managed public key on the target."""
     config_path = _write_host_config(tmp_path)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     calls: list[tuple[list[str], str]] = []
 
     def fake_keygen(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -4910,8 +4895,8 @@ def test_host_ssh_key_enroll_installs_public_key(
         calls.append((command, input_text))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_keygen)
-    monkeypatch.setattr("ft.cli._run_command_with_input", fake_with_input)
+    monkeypatch.setattr("ft.common.run_command", fake_keygen)
+    monkeypatch.setattr("ft.common.run_command_with_input", fake_with_input)
 
     result = runner.invoke(
         app,
@@ -4946,8 +4931,8 @@ def test_host_bootstrap_runs_ansible_with_generated_inventory(
         inventories.append(inventory_path.read_text(encoding="utf-8"))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ansible-playbook")
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ansible-playbook")
 
     result = runner.invoke(
         app,
@@ -4978,8 +4963,8 @@ def test_host_bootstrap_passes_ask_become_pass_to_ansible(
         calls.append((command, env))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ansible-playbook")
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ansible-playbook")
 
     result = runner.invoke(
         app,
@@ -5024,8 +5009,8 @@ def test_host_bootstrap_renders_mode_and_skips_options_for_workspace(
         inventories.append(Path(command[2]).read_text(encoding="utf-8"))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ansible-playbook")
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ansible-playbook")
 
     result = runner.invoke(
         app,
@@ -5067,7 +5052,7 @@ def test_host_bootstrap_fails_when_ssh_key_is_missing(
     """SSH bootstrap should fail clearly when the managed key is missing."""
     config_path = _write_host_config(tmp_path)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ansible-playbook")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ansible-playbook")
 
     result = runner.invoke(
         app,
@@ -5394,7 +5379,9 @@ def test_container_build_refuses_arch_on_arm64(
     """Arch builds should stop before invoking Docker on unsupported hosts."""
     commands: list[list[str]] = []
     monkeypatch.setattr("ft.cli.detect_architecture", lambda: "arm64")
-    monkeypatch.setattr("ft.cli._run_command", lambda command: commands.append(command))
+    monkeypatch.setattr(
+        "ft.common.run_command", lambda command: commands.append(command)
+    )
 
     result = runner.invoke(app, ["container", "build", "arch"])
 
@@ -5412,7 +5399,7 @@ def test_single_target_resolution_rejects_multi_match() -> None:
 
 def test_last_non_empty_line_prefers_the_final_meaningful_line() -> None:
     """Validation helpers should tolerate extra startup lines before the real value."""
-    assert _last_non_empty_line("warning line\nvscode\n") == "vscode"
+    assert common.last_non_empty_line("warning line\nvscode\n") == "vscode"
 
 
 def test_parse_ansible_play_recap_reads_changed_counts() -> None:
@@ -5537,12 +5524,11 @@ def test_container_build_forwards_shell_config_options(monkeypatch: object) -> N
 def test_build_context_path_must_live_under_local() -> None:
     """Staged build inputs must sit under .local/, which .dockerignore admits."""
     import typer
-    from ft.cli import _relative_build_context_path, _repo_root
 
-    staged = _repo_root() / ".local" / "sources" / "shell-config"
+    staged = common.repo_root() / ".local" / "sources" / "shell-config"
     assert _relative_build_context_path(staged) == ".local/sources/shell-config"
     with pytest.raises(typer.BadParameter, match=r"\.local/"):
-        _relative_build_context_path(_repo_root() / "sources" / "shell-config")
+        _relative_build_context_path(common.repo_root() / "sources" / "shell-config")
 
 
 def test_container_status_defaults_to_all_targets(monkeypatch: object) -> None:
@@ -5616,7 +5602,9 @@ def test_ensure_container_running_reuses_running_container(
 ) -> None:
     """A running target container should be reused, not replaced."""
     commands: list[list[str]] = []
-    monkeypatch.setattr("ft.cli._run_command", _fake_container_state(commands, "true"))
+    monkeypatch.setattr(
+        "ft.common.run_command", _fake_container_state(commands, "true")
+    )
     monkeypatch.setattr(
         "ft.cli._up_single_container_target",
         lambda target: pytest.fail("running container must not be replaced"),
@@ -5631,7 +5619,9 @@ def test_ensure_container_running_starts_stopped_container(
 ) -> None:
     """A stopped target container should be restarted with its state intact."""
     commands: list[list[str]] = []
-    monkeypatch.setattr("ft.cli._run_command", _fake_container_state(commands, "false"))
+    monkeypatch.setattr(
+        "ft.common.run_command", _fake_container_state(commands, "false")
+    )
     monkeypatch.setattr(
         "ft.cli._up_single_container_target",
         lambda target: pytest.fail("stopped container must not be replaced"),
@@ -5647,7 +5637,7 @@ def test_ensure_container_running_creates_missing_container(
     """A missing target container should be created through the normal up path."""
     commands: list[list[str]] = []
     created: list[str] = []
-    monkeypatch.setattr("ft.cli._run_command", _fake_container_state(commands, None))
+    monkeypatch.setattr("ft.common.run_command", _fake_container_state(commands, None))
     monkeypatch.setattr(
         "ft.cli._up_single_container_target",
         lambda target: created.append(target) or True,
@@ -5690,7 +5680,7 @@ def test_container_up_ubuntu_enables_ssh_with_managed_key_mount(
             return subprocess.CompletedProcess(command, 0, stdout="cid\n", stderr="")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     assert _up_single_container_target("ubuntu") is True
     run_command = commands[-1]
@@ -5718,7 +5708,7 @@ def test_container_up_arch_publishes_dedicated_ssh_port(
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     assert _up_single_container_target("arch") is True
     run_command = commands[-1]
@@ -5750,7 +5740,7 @@ def test_container_up_alpine_enables_ssh_entrypoint(monkeypatch: object) -> None
             return subprocess.CompletedProcess(command, 0, stdout="cid\n", stderr="")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_command", fake_run)
+    monkeypatch.setattr("ft.common.run_command", fake_run)
 
     assert _up_single_container_target("alpine") is True
     run_command = commands[-1]
@@ -5842,8 +5832,8 @@ def test_exec_helpers_allocate_tty_only_for_terminals(
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli.sys.stdin.isatty", lambda: stdin_is_tty)
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: stdin_is_tty)
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
     monkeypatch.setattr("ft.cli._container_exists", lambda target: True)
     monkeypatch.setattr("ft.cli._workspace_exists", lambda profile: True)
 
@@ -5915,7 +5905,7 @@ def test_container_enter_runs_for_single_target(monkeypatch: object) -> None:
 
 def test_effective_install_root_falls_back_to_user_local(monkeypatch: object) -> None:
     """A non-writable default install root should fall back to ~/.local/bin."""
-    monkeypatch.setattr("ft.cli._is_writable_directory", lambda path: False)
+    monkeypatch.setattr("ft.common.is_writable_directory", lambda path: False)
     monkeypatch.setattr(Path, "home", lambda: Path("/tmp/test-home"))
 
     install_root = _effective_install_root(Path("/usr/local/bin"), None)

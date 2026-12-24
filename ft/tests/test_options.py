@@ -143,7 +143,7 @@ def test_options_pick_saves_the_selection(
     isolated_options: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A confirmed pick is saved; a cancelled one leaves the file alone."""
-    monkeypatch.setattr("ft.cli._interactive_terminal", lambda: True)
+    monkeypatch.setattr("ft.common.interactive_terminal", lambda: True)
     monkeypatch.setattr(
         "ft.cli._interactive_multi_select", lambda *args, **kwargs: ["claude-code"]
     )
@@ -159,7 +159,7 @@ def test_options_pick_reopens_on_two_tmux_profiles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Two tmux profiles reopen the picker with the checks kept, then save."""
-    monkeypatch.setattr("ft.cli._interactive_terminal", lambda: True)
+    monkeypatch.setattr("ft.common.interactive_terminal", lambda: True)
     picks = iter([["tmux-full", "tmux-raidboss"], ["tmux-full"]])
     seen: list[tuple[str, ...]] = []
 
@@ -216,8 +216,8 @@ def test_host_bootstrap_passes_options_to_ansible(
         inventories.append(Path(command[2]).read_text(encoding="utf-8"))
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("ft.cli._run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli.shutil.which", lambda name: "/usr/bin/ansible-playbook")
+    monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ansible-playbook")
 
     result = runner.invoke(
         app,

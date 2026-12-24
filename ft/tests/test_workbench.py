@@ -391,7 +391,7 @@ def test_clone_skips_present_repos(
     (tmp_path / "repos" / "one").mkdir(parents=True)
     commands: list[list[str]] = []
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: (
             commands.append(command) or subprocess.CompletedProcess(command, 0)
         ),
