@@ -17,6 +17,7 @@ INSTALL_OPTIONS="${DEV_CONTAINER_FORTRESS_OPTIONS:-}"
 INSTALL_INTERACTIVE="${DEV_CONTAINER_FORTRESS_INTERACTIVE:-0}"
 WORKSPACE_IMAGE="${DEV_CONTAINER_FORTRESS_WORKSPACE_IMAGE:-local}"
 UV_WAS_INSTALLED=0
+INSTALL_DEVELOPER="${DEV_CONTAINER_FORTRESS_DEVELOPER:-0}"
 
 # The daily-driver workspace profile that workspace mode prepares.
 WORKSPACE_PROFILE="ubuntu-full"
@@ -74,6 +75,7 @@ die() {
 print_usage() {
   cat <<'USAGE'
 Usage: install.sh [--mode host|cli|workspace] [--options LIST] [--interactive]
+                  [--developer]
                   [--workspace-image local|published]
                   [--dir PATH] [--ref REF] [--repo URL]
 
@@ -99,8 +101,13 @@ without one, tmux keeps its stock settings):
   --interactive    Pick options in a checkbox list and save the choice
                    (needs a terminal; run `ft options` later to review).
 
+Developer setup (host mode only), to work on Dev Fortress and shell-config:
+  --developer      Save the shell-config-dev option and any --options, install
+                   the Git hooks, and offer a GitHub login.
+
 Every flag has an environment variable: DEV_CONTAINER_FORTRESS_MODE,
 DEV_CONTAINER_FORTRESS_OPTIONS, DEV_CONTAINER_FORTRESS_INTERACTIVE=1,
+DEV_CONTAINER_FORTRESS_DEVELOPER=1,
 DEV_CONTAINER_FORTRESS_WORKSPACE_IMAGE, DEV_CONTAINER_FORTRESS_DIR,
 DEV_CONTAINER_FORTRESS_REF, and DEV_CONTAINER_FORTRESS_REPO. Host mode makes
 zsh the login shell; set DEV_CONTAINER_FORTRESS_MANAGE_LOGIN_SHELL=0 to keep
@@ -108,7 +115,8 @@ the current shell.
 
 Git identity: DEV_CONTAINER_FORTRESS_GIT_NAME and DEV_CONTAINER_FORTRESS_GIT_EMAIL
 set it without a prompt; otherwise a terminal is asked for a missing identity.
-DEV_CONTAINER_FORTRESS_FORGE_LOGIN=github or gitlab also starts a forge login.
+DEV_CONTAINER_FORTRESS_FORGE_LOGIN=github or gitlab also starts a forge login;
+none skips the one that --developer offers.
 USAGE
 }
 
@@ -136,6 +144,10 @@ parse_args() {
         INSTALL_INTERACTIVE=1
         shift
         ;;
+      --developer)
+        INSTALL_DEVELOPER=1
+        shift
+        ;;
       -h | --help)
         print_usage
         exit 0
@@ -151,6 +163,9 @@ parse_args() {
     host | cli | workspace) ;;
     *) die "unknown mode: $INSTALL_MODE (expected host, cli, or workspace)" ;;
   esac
+  if [ "$INSTALL_DEVELOPER" = "1" ] && [ "$INSTALL_MODE" != "host" ]; then
+    die "--developer needs host mode, not $INSTALL_MODE"
+  fi
   case "$WORKSPACE_IMAGE" in
     local | published) ;;
     *) die "unknown workspace image source: $WORKSPACE_IMAGE (expected local or published)" ;;
@@ -613,6 +628,36 @@ run_workspace_image_step() {
   fi
 }
 
+# Purpose: Prepare this checkout for working on Dev Fortress itself.
+# Arguments:
+#   $1: Repository directory.
+# Returns:
+#   None. Exits when an option is invalid.
+# Side effects:
+#   Saves shell-config-dev and any --options to options.toml, so later
+#   bootstraps keep them, and installs the checkout's Git hooks. Makes the
+#   identity step offer a GitHub login unless the caller chose otherwise.
+run_developer_step() {
+  destination=$1
+  log_step "Setting up developer mode"
+  developer_options=shell-config-dev
+  if [ -n "$INSTALL_OPTIONS" ] && [ "$INSTALL_OPTIONS" != "none" ]; then
+    developer_options="$developer_options,$INSTALL_OPTIONS"
+  fi
+  (cd "$destination" && uv run ft options add "$developer_options") ||
+    die "could not save the options: $developer_options"
+  # The saved selection applies now, so the variable must not override it.
+  unset DEV_CONTAINER_FORTRESS_OPTIONS
+  (cd "$destination" && uv run pre-commit install) ||
+    warn_step "the Git hooks were not installed; run 'uv run pre-commit install' in $destination later"
+  DEV_CONTAINER_FORTRESS_FORGE_LOGIN="${DEV_CONTAINER_FORTRESS_FORGE_LOGIN:-github}"
+  if [ "$DEV_CONTAINER_FORTRESS_FORGE_LOGIN" = "none" ]; then
+    unset DEV_CONTAINER_FORTRESS_FORGE_LOGIN
+  else
+    export DEV_CONTAINER_FORTRESS_FORGE_LOGIN
+  fi
+}
+
 # Purpose: Settle which optional components the host bootstrap installs.
 # Arguments:
 #   $1: Repository directory.
@@ -625,7 +670,9 @@ run_workspace_image_step() {
 #   applies. A missing terminal or a cancelled picker never fails the install.
 run_options_step() {
   destination=$1
-  if [ -n "$INSTALL_OPTIONS" ]; then
+  if [ "$INSTALL_DEVELOPER" = "1" ]; then
+    run_developer_step "$destination"
+  elif [ -n "$INSTALL_OPTIONS" ]; then
     DEV_CONTAINER_FORTRESS_OPTIONS=$INSTALL_OPTIONS
     export DEV_CONTAINER_FORTRESS_OPTIONS
   fi
@@ -656,6 +703,10 @@ run_options_step() {
 run_identity_step() {
   destination=$1
   log_step "Checking the Git identity"
+  # On a fresh host, the bootstrap has just installed gh and glab here, but this
+  # process still has the old PATH. Last, so nothing else changes provider.
+  PATH="$PATH:${HOMEBREW_PREFIX:-/home/linuxbrew/.linuxbrew}/bin"
+  export PATH
   # Under curl | sh, stdin is this script, so prompts must read the terminal.
   # Without a usable terminal, stdin is /dev/null and ft skips with a hint.
   if (: </dev/tty) 2>/dev/null; then

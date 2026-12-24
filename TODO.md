@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 62 tasks · 22 done · 0 doing · 17 blocked
+> 63 tasks · 23 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -18,11 +18,11 @@
 - [ ] T-0009 Decide: does a workbench need Docker inside it (Docker-in-Docker, rootless, or Sysbox)? — blocked: Operator decision: record the choice with tp note, then close or unblock.
 - [ ] T-0010 Operator: in-workbench agent checks and a multi-hour bypass-mode Claude Code task delivered as a PR — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 
-## M-0003 M5e: Zero to Hero developer workstation (4/6)
+## M-0003 M5e: Zero to Hero developer workstation (5/6)
 
 - [x] T-0011 M5e-1: Developer mode for shell-config — done 2026-12-24
 - [x] T-0012 M5e-2: macOS host mode in the installer — done 2026-12-24
-- [ ] T-0013 M5e-3: Shorten the developer path to at most four commands
+- [x] T-0013 M5e-3: Shorten the developer path to at most four commands — done 2026-12-24
 - [ ] T-0014 Operator: M5e closing runs (bare-metal Ubuntu and Apple silicon macOS cold and timed, WSL2 regression, shell-config branch lived in for a day) — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [x] T-0043 Operator: cold timed bare-metal Ubuntu baseline run (M5e baseline and docs read-through) — done 2026-11-27
 - [x] T-0044 Install VHS and ttyd on workstations, so a repo's demo tape records — done 2026-12-14
@@ -72,7 +72,7 @@
 
 - [ ] T-0031 Operator: re-scope M9 against what M4a and M7b already delivered, then add tasks — blocked: Operator decision: record the choice with tp note, then close or unblock.
 
-## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (3/11)
+## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (3/12)
 
 - [ ] T-0032 Bump .python-version to 3.15 once an ansible-core release supports it — blocked: Waiting on an ansible-core release that supports Python 3.15 (2.21.5 crashes: dataclasses has no _is_type).
 - [ ] T-0033 Find what wipes WSLInterop when a sibling WSL2 distro shuts down, and consider a self-heal timer — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
@@ -85,6 +85,7 @@
 - [ ] T-0040 Operator carry-over M5c: replace a container after an ad hoc `brew install` and confirm it behaves as documented — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [ ] T-0041 Operator carry-over M5c-7: archive tboss-workspace with a pointer and close the M5a note about its persisted state — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [x] T-0042 Carry-over M5b: add a stock ubuntu:26.04 container CI check of the installer prerequisites — done 2026-12-24
+- [ ] T-0052 Publish arm64 images beside amd64
 
 ## Blockers
 

@@ -182,6 +182,10 @@ file listings, and tmux status line show as boxes or question marks.
 | WSL2 | On **Windows**, not in the distro: Windows Terminal and VS Code draw the text. Download `JetBrainsMono.zip` from the [Nerd Fonts releases](https://github.com/ryanoasis/nerd-fonts/releases/latest), extract it, select the `.ttf` files, and choose "Install for all users" |
 | SSH to a remote host or into a container | On your local machine only; remote hosts and containers need no font |
 
+The font is not one of the installer's options. It belongs on the machine that
+draws the terminal, which for WSL2 and SSH is not the one being installed, and
+you have to select it in the terminal by hand either way.
+
 Then pick **JetBrainsMono Nerd Font** in your terminal's profile settings
 (GNOME Terminal, Windows Terminal, iTerm2, and others each have a font
 setting), and in VS Code set:

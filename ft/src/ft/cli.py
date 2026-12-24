@@ -77,6 +77,7 @@ from ft.options import (
     DEVELOPER_MODE_OPTION,
     OPTIONS_ENV,
     OptionSelection,
+    load_saved_options,
     option_ansible_vars,
     options_config_path,
     parse_option_names,
@@ -9344,6 +9345,32 @@ def workbench_list() -> None:
             str(len(definition.repos)),
         )
     console.print(table)
+
+
+@options_app.command("add")
+def options_add(
+    names: Annotated[
+        list[str],
+        typer.Argument(help="Options to add, separated by commas or spaces."),
+    ],
+) -> None:
+    """Add optional components to the saved selection.
+
+    Keeps what is already saved, and ignores DEV_CONTAINER_FORTRESS_OPTIONS.
+
+    For example, `ft options add shell-config-dev` turns on developer mode for
+    every later bootstrap.
+    """
+    try:
+        added = parse_option_names(names)
+        combined = parse_option_names([*(load_saved_options() or ()), *added])
+    except ValueError as error:
+        console.print(f"[red]{escape(str(error))}[/red]", highlight=False)
+        raise typer.Exit(code=2) from error
+    path = save_options(combined)
+    console.print(
+        f"saved options: {', '.join(combined) or 'none'} -> {path}", highlight=False
+    )
 
 
 @options_app.command("pick")

@@ -17,39 +17,28 @@ contributor needs on top.
 From a fresh Ubuntu install (bare metal, WSL2, or EC2) to a development
 workstation plus a workbench for agentic development.
 
-**1. Install the workstation.** Follow the [quickstart](docs/quickstart.md),
-with two differences:
+**1. Install the workstation, in developer mode.** Start from the folder that
+holds your source trees:
 
-- start from the folder that holds your source trees, such as `~/src`, instead
-  of `~`. The installer's checkout is a normal Git clone, and it is the one
-  you develop in
-- add `--options claude-code`
+```sh
+mkdir -p ~/src && cd ~/src && curl -fsSL https://raw.githubusercontent.com/GrndZero101/dev-container-fortress/main/install.sh | sh -s -- --developer --options claude-code
+```
 
-To install a branch that is not merged yet, add `--ref <branch>`; see
+On top of the [quickstart](docs/quickstart.md), `--developer`:
+
+- clones `shell-config` beside the Dev Fortress checkout and runs your login
+  shell from that clone; see [Development Layout](#development-layout)
+- saves `shell-config-dev` and your `--options` for later bootstraps
+- installs the Git hooks in the Dev Fortress checkout
+- offers a GitHub login. Set `DEV_CONTAINER_FORTRESS_FORGE_LOGIN` to `gitlab`
+  or `none` to change that
+
+Both checkouts are normal Git clones, and they are the ones you develop in. To
+install a branch that is not merged yet, see
 [Testing a branch](docs/quickstart.md#testing-a-branch).
 
-**2. Clone `shell-config` beside it.**
-
-```sh
-cd ~/src
-git clone https://github.com/GrndZero101/shell-config.git
-```
-
-**3. Developer setup.** Open a new terminal, which starts the managed zsh and
-picks up the `docker` group, then:
-
-```sh
-cd ~/src/dev-container-fortress
-uv run pre-commit install
-ft identity --login github
-```
-
-Set the terminal font as
-[quickstart step 5](docs/quickstart.md#abc-5-set-the-terminal-font-recommended)
-describes.
-
-**4. Agent workbench.** Compose a devcontainer holding the repos you want
-agents to work on:
+**2. Add a workbench for agents.** Open a new terminal, which starts the managed
+zsh and picks up the `docker` group on Linux, then:
 
 ```sh
 ft workbench init devops --profile ubuntu-full --options claude-code \
@@ -59,10 +48,13 @@ ft workbench clone devops
 code ~/workbenches/devops
 ```
 
-Choose "Reopen in Container", or use terminal mode with
+Choose "Reopen in Container", or replace the last command with
 `devcontainer up --workspace-folder ~/workbenches/devops`. Inside, run
 `ft identity --login github`, then `claude`. Details:
 [workbench usage](docs/guides/workbench-usage.md).
+
+The terminal font stays a
+[separate step](docs/quickstart.md#abc-5-set-the-terminal-font-recommended).
 
 > [!TIP]
 > To run the workbench on an image built from your checkout rather than the
@@ -74,15 +66,6 @@ The workbench holds its own clones under `repos/`, separate from `~/src`.
 That is deliberate: an agent in the workbench reaches only `repos/`, never your
 host checkouts. Use the `~/src` clones for the host-side loops below, such as
 container builds, which need the host's Docker.
-
-> [!IMPORTANT]
-> Your login shell runs the installed `~/.config/shell-config`, not
-> `~/src/shell-config`, and re-running the host bootstrap resets it to `main`.
-> Do not edit it. Try `shell-config` changes in a container or workspace, which
-> mount or stage the sibling clone; see
-> [Shell-Config Changes](#shell-config-changes). Running the host shell from
-> your clone is planned in
-> [`M5e`](docs/project/milestones/M5e-developer-workstation.md).
 
 ## Development Layout
 
@@ -99,10 +82,11 @@ Keep both repos as sibling clones and treat them as the source of truth:
 - the installed `${XDG_CONFIG_HOME:-$HOME/.config}/shell-config` is runtime
   state that the host bootstrap manages, not a place to edit
 
-To live in your `shell-config` changes on the host, turn on developer mode. Add
-`shell-config-dev` to your saved options with `ft options pick`, then run:
+To live in your `shell-config` changes on the host, use developer mode. The
+installer's `--developer` turns it on; on a machine you already set up, run:
 
 ```zsh
+ft options add shell-config-dev
 ft host bootstrap localhost
 ```
 

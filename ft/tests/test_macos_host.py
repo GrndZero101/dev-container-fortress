@@ -76,8 +76,13 @@ def _run_installer(
     _stub(stubs, "dscl", f'echo "UserShell: {shell}"')
     _stub(stubs, "sudo", "")
     _stub(stubs, "git", '[ "$1" = clone ] && mkdir -p "$3/.git"; exit 0')
-    for name in ("zsh", "uv"):
-        _stub(stubs, name, "")
+    _stub(stubs, "zsh", "")
+    _stub(
+        stubs,
+        "uv",
+        'case "$*" in *"ft identity") '
+        'echo "login=$DEV_CONTAINER_FORTRESS_FORGE_LOGIN PATH=$PATH" >>"$STUB_LOG" ;; esac',
+    )
     # The pretend Homebrew installer adds both, as the real one does.
     installer = (
         f'touch "{marker}"; mkdir -p "{prefix}/bin"; '
