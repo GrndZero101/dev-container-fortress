@@ -84,6 +84,7 @@ from ft.options import (
 )
 from ft.platforms import detect_architecture, detect_system
 from ft.recap import parse_play_recaps
+from ft.reports import CheckResult, DoctorReport
 from ft.secrets import run_secret_readiness_checks
 from ft.settings import FtSettings
 from ft.tool_pool import default_tool_pool_manifest_path, load_tool_pool_manifest
@@ -4340,45 +4341,39 @@ def _tool_pool_manifest_path() -> Path:
     return default_tool_pool_manifest_path(_repo_root())
 
 
-def _build_doctor_report(targets: list[str]) -> dict[str, object]:
+def _build_doctor_report(targets: list[str]) -> DoctorReport:
     """Build a structured host-and-container health report for one or more targets."""
-    overall_success = True
-    host_checks: list[dict[str, str]] = []
-    container_checks: list[dict[str, str]] = []
+    host_checks: list[CheckResult] = []
+    container_checks: list[CheckResult] = []
 
     repo_root = _repo_root()
     repo_present = repo_root.is_dir()
     host_checks.append(
-        {
-            "stat": "OK" if repo_present else "FAIL",
-            "check": "repo_root",
-            "detail": str(repo_root) if repo_present else f"missing {repo_root}",
-        }
+        CheckResult(
+            stat="OK" if repo_present else "FAIL",
+            check="repo_root",
+            detail=str(repo_root) if repo_present else f"missing {repo_root}",
+        )
     )
-    overall_success = overall_success and repo_present
 
     manifest_path = _doctor_manifest_path()
     manifest_present = manifest_path.is_file()
     host_checks.append(
-        {
-            "stat": "OK" if manifest_present else "FAIL",
-            "check": "tool_manifest",
-            "detail": str(manifest_path)
+        CheckResult(
+            stat="OK" if manifest_present else "FAIL",
+            check="tool_manifest",
+            detail=str(manifest_path)
             if manifest_present
             else f"missing {manifest_path}",
-        }
+        )
     )
-    overall_success = overall_success and manifest_present
 
     docker_ok, docker_detail = _docker_available()
     host_checks.append(
-        {
-            "stat": "OK" if docker_ok else "FAIL",
-            "check": "docker",
-            "detail": docker_detail,
-        }
+        CheckResult(
+            stat="OK" if docker_ok else "FAIL", check="docker", detail=docker_detail
+        )
     )
-    overall_success = overall_success and docker_ok
 
     missing_images: list[str] = []
     missing_containers: list[str] = []
@@ -4397,18 +4392,18 @@ def _build_doctor_report(targets: list[str]) -> dict[str, object]:
             missing_containers.append(target)
 
         container_checks.append(
-            {
-                "stat": "OK" if image_present else "WARN",
-                "check": f"{target}_image",
-                "detail": image_tag if image_present else f"missing {image_tag}",
-            }
+            CheckResult(
+                stat="OK" if image_present else "WARN",
+                check=f"{target}_image",
+                detail=image_tag if image_present else f"missing {image_tag}",
+            )
         )
         container_checks.append(
-            {
-                "stat": "OK" if container_status != "missing" else "WARN",
-                "check": f"{target}_container",
-                "detail": f"{container_name} ({container_status})",
-            }
+            CheckResult(
+                stat="OK" if container_status != "missing" else "WARN",
+                check=f"{target}_container",
+                detail=f"{container_name} ({container_status})",
+            )
         )
 
     if not docker_ok:
@@ -4422,46 +4417,46 @@ def _build_doctor_report(targets: list[str]) -> dict[str, object]:
     else:
         next_step = "use `ft container validate <target>` for a deeper shell and toolchain pass."
 
-    return {
-        "success": overall_success,
-        "targets": targets,
-        "host_checks": host_checks,
-        "container_checks": container_checks,
-        "next_step": next_step,
-    }
+    return DoctorReport(
+        success=all(check.stat != "FAIL" for check in host_checks),
+        targets=targets,
+        host_checks=host_checks,
+        container_checks=container_checks,
+        next_step=next_step,
+    )
 
 
-def _render_doctor_report(report: dict[str, object]) -> None:
+def _render_doctor_report(report: DoctorReport) -> None:
     """Render a doctor report in the standard human-readable format."""
     console.print("[bold]host checks[/bold]")
     console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report["host_checks"]:
+    for check in report.host_checks:
         _emit_validation_result(
-            stat=str(check["stat"]),
-            check=str(check["check"]),
-            detail=str(check["detail"]),
+            stat=check.stat,
+            check=check.check,
+            detail=check.detail,
         )
 
     console.print("[bold]container checks[/bold]")
     console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report["container_checks"]:
+    for check in report.container_checks:
         _emit_validation_result(
-            stat=str(check["stat"]),
-            check=str(check["check"]),
-            detail=str(check["detail"]),
+            stat=check.stat,
+            check=check.check,
+            detail=check.detail,
         )
 
-    console.print(f"next: {report['next_step']}")
+    console.print(f"next: {report.next_step}")
 
 
 def _run_doctor(targets: list[str], *, json_output: bool = False) -> bool:
     """Render a small host-and-container health report for one or more targets."""
     report = _build_doctor_report(targets)
     if json_output:
-        _json_dump(report)
+        _json_dump(report.model_dump())
     else:
         _render_doctor_report(report)
-    return bool(report["success"])
+    return report.success
 
 
 def _validate_single_container_target(target: str) -> dict[str, object]:

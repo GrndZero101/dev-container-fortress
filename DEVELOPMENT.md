@@ -253,6 +253,10 @@ ft doctor --json
 ft container validate --json ubuntu
 ```
 
+Their fields are declared in [`ft/src/ft/reports.py`](ft/src/ft/reports.py) and
+tested; treat a change to one as breaking. The `detail` and `next_step` wording
+is for people and may change.
+
 ## Completion
 
 Bootstrap installs the `ft` zsh completion file to

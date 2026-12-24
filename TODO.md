@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 55 tasks · 10 done · 0 doing · 17 blocked
+> 55 tasks · 11 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -27,9 +27,9 @@
 - [x] T-0043 Operator: cold timed bare-metal Ubuntu baseline run (M5e baseline and docs read-through) — done 2026-11-27
 - [x] T-0044 Install VHS and ttyd on workstations, so a repo's demo tape records — done 2026-12-14
 
-## M-0004 M6: Operator CLI maturity (0/4)
+## M-0004 M6: Operator CLI maturity (1/4)
 
-- [ ] T-0015 Refine `ft doctor --json` into a typed, tested shape
+- [x] T-0015 Refine `ft doctor --json` into a typed, tested shape — done 2026-12-24
 - [ ] T-0016 Refine `ft container validate --json` into a typed, tested shape
 - [ ] T-0017 Migrate remaining justfile helper behavior into ft
 - [ ] T-0018 Operator: review ft command help text and target semantics — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
