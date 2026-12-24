@@ -1,46 +1,56 @@
+# A convenience shim over ft: every recipe is one ft call, and the behavior,
+# help, and tests live in ft.
 set shell := ["zsh", "-eu", "-o", "pipefail", "-c"]
+
+ft := 'env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft'
 
 default:
 	@just --list
 
+# Build one disposable test image.
 test-build target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container build "{{target}}"
+	{{ft}} container build "{{target}}"
 
+# Start one test container.
 test-up target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container up "{{target}}"
+	{{ft}} container up "{{target}}"
 
+# Check the shell and toolchain in one test container.
 test-validate target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container validate "{{target}}"
+	{{ft}} container validate "{{target}}"
 
-test-status target="":
-	if [[ -n "{{target}}" ]]; then env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container status "{{target}}"; else env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container status; fi
+# Show the test containers.
+test-status target="all":
+	{{ft}} container status "{{target}}"
 
+# Show one test container's logs.
 test-logs target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container logs "{{target}}"
+	{{ft}} container logs "{{target}}"
 
+# Run a command in one test container.
 test-exec target="ubuntu" *args:
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container exec "{{target}}" {{args}}
+	{{ft}} container exec "{{target}}" {{args}}
 
+# Open a shell in one test container.
 test-shell target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container shell "{{target}}"
+	{{ft}} container shell "{{target}}"
 
+# Stop one test container.
 test-down target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container down "{{target}}"
+	{{ft}} container down "{{target}}"
 
+# Remove one test container and its image.
 test-reset target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft container reset "{{target}}"
+	{{ft}} container reset "{{target}}"
 
+# Create the managed SSH key for one test container.
 test-ssh-key target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft host ssh-key "dev-fortress-{{target}}"
+	{{ft}} host ssh-key "dev-fortress-{{target}}"
 
+# Open an SSH session on one test container.
 test-ssh target="ubuntu":
-	ssh \
-	  -o BatchMode=yes \
-	  -o StrictHostKeyChecking=yes \
-	  -o UserKnownHostsFile="${XDG_STATE_HOME:-$HOME/.local/state}/dev-container-fortress/known_hosts/dev-fortress-{{target}}" \
-	  -i "${XDG_STATE_HOME:-$HOME/.local/state}/dev-container-fortress/ssh/dev-fortress-{{target}}/id_ed25519" \
-	  -p 2222 \
-	  vscode@127.0.0.1
+	{{ft}} host ssh "dev-fortress-{{target}}"
 
+# Check SSH access to one test container.
 test-ssh-probe target="ubuntu":
-	env UV_CACHE_DIR="${TMPDIR:-/tmp}/dev-container-fortress-uv-cache" uv run --project ./ft ft host doctor "dev-fortress-{{target}}" --probe
+	{{ft}} host doctor "dev-fortress-{{target}}" --probe

@@ -157,7 +157,7 @@ def test_render_command_writes_and_checks(
 ) -> None:
     """`render` writes missing files and `--check` then passes; drift fails it."""
     shutil.copytree(REPO_ROOT / "containers", tmp_path / "containers")
-    monkeypatch.setattr("ft.cli._repo_root", lambda: tmp_path)
+    monkeypatch.setattr("ft.common.repo_root", lambda: tmp_path)
 
     result = runner.invoke(app, ["devcontainer", "render", "--check"])
     assert result.exit_code == 1

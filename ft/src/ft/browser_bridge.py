@@ -14,6 +14,7 @@ opener.
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import sys
@@ -33,7 +34,7 @@ BROWSER_ENV_NAMES = ("BROWSER", "GH_BROWSER")
 # Part of the running broker's signature, so starting a container after an
 # upgrade replaces a broker that runs older code, such as one without URL
 # validation. Bump it when the broker's behaviour changes.
-BRIDGE_VERSION = 2
+BRIDGE_VERSION = 3
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 MAX_PAYLOAD_BYTES = 8192
@@ -108,9 +109,14 @@ def serve(socket_path: Path, opener_command: list[str]) -> int:
 
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        server.bind(str(socket_path))
-        socket_path.chmod(0o600)
+        # Appear under the real name only once private and listening, so a
+        # client that sees the path can neither race the chmod nor be refused.
+        pending_path = socket_path.with_name(f".{os.getpid()}")
+        pending_path.unlink(missing_ok=True)
+        server.bind(str(pending_path))
+        pending_path.chmod(0o600)
         server.listen()
+        pending_path.rename(socket_path)
         while True:
             connection, _ = server.accept()
             with connection:

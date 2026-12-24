@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 import typer
-from ft.cli import _fleet_host_checks, _fleet_installer
 from ft.fleet_check import (
     FAILED,
     PASSED,
@@ -19,6 +18,8 @@ from ft.fleet_check import (
     run_host_check,
 )
 from ft.models import HostTargetManifest
+
+from ft import infra
 
 RECAP = (
     "localhost                  : ok=81   changed={changed}    unreachable=0    "
@@ -165,7 +166,7 @@ def test_markdown_summary_marks_each_host(tmp_path: Path) -> None:
 
 def test_fleet_installer_defaults_to_main() -> None:
     """Without a ref, the checks install the published main installer."""
-    url, args = _fleet_installer(None)
+    url, args = infra.fleet_installer(None)
 
     assert url.endswith("/main/install.sh")
     assert args == []
@@ -175,13 +176,13 @@ def test_fleet_installer_pins_a_branch_to_its_commit(monkeypatch: object) -> Non
     """A branch ref is fetched by SHA so a cached branch copy is never used."""
     sha = "0123456789abcdef0123456789abcdef01234567"
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(
             command, 0, stdout=f"{sha}\trefs/heads/feat/x\n", stderr=""
         ),
     )
 
-    url, args = _fleet_installer("feat/x")
+    url, args = infra.fleet_installer("feat/x")
 
     assert url.endswith(f"/{sha}/install.sh")
     assert args == ["--ref", "feat/x"]
@@ -190,12 +191,12 @@ def test_fleet_installer_pins_a_branch_to_its_commit(monkeypatch: object) -> Non
 def test_fleet_installer_rejects_an_unpushed_ref(monkeypatch: object) -> None:
     """A ref the remote does not have fails with a clear hint."""
     monkeypatch.setattr(
-        "ft.cli._run_command",
+        "ft.common.run_command",
         lambda command: subprocess.CompletedProcess(command, 0, stdout="", stderr=""),
     )
 
     with pytest.raises(typer.BadParameter, match="push it first"):
-        _fleet_installer("feat/missing")
+        infra.fleet_installer("feat/missing")
 
 
 def test_fleet_host_checks_plan_one_check_per_os(
@@ -236,14 +237,14 @@ tags = ["ssh", "cloud"]
         }
     }
     monkeypatch.setattr(
-        "ft.cli._terraform_output_payload", lambda terraform_dir: payload
+        "ft.infra.terraform_output_payload", lambda terraform_dir: payload
     )
     monkeypatch.setattr(
-        "ft.cli._host_ssh_command",
+        "ft.ssh.host_ssh_command",
         lambda target: ["ssh", "-i", "key", f"{target.user}@{target.host}"],
     )
 
-    checks = _fleet_host_checks(
+    checks = infra.fleet_host_checks(
         "*", ref=None, config=config_path, log_dir=tmp_path / "logs"
     )
 
@@ -264,7 +265,7 @@ def test_fleet_host_checks_filters_by_selector(
 ) -> None:
     """A selector that matches no fleet host stops with a clear message."""
     monkeypatch.setattr(
-        "ft.cli._terraform_output_payload",
+        "ft.infra.terraform_output_payload",
         lambda terraform_dir: {
             "hosts": {
                 "value": {
@@ -292,9 +293,9 @@ def test_fleet_host_checks_filters_by_selector(
         }
     )
     monkeypatch.setattr(
-        "ft.cli._load_host_target_manifest", lambda config: (None, manifest)
+        "ft.hosts.load_host_target_manifest", lambda config: (None, manifest)
     )
-    monkeypatch.setattr("ft.cli._fleet_installer", lambda ref: ("url", []))
+    monkeypatch.setattr("ft.infra.fleet_installer", lambda ref: ("url", []))
 
     with pytest.raises(typer.Exit):
-        _fleet_host_checks("*ubuntu*", ref=None, config=None, log_dir=tmp_path)
+        infra.fleet_host_checks("*ubuntu*", ref=None, config=None, log_dir=tmp_path)

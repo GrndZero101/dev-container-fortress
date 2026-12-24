@@ -9,8 +9,10 @@ import shlex
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -25,6 +27,20 @@ from ft.cli import app
 from typer.testing import CliRunner
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def socket_dir() -> Iterator[Path]:
+    """Yield a temporary folder whose path is short enough for a Unix socket.
+
+    macOS limits a socket path to 104 bytes, which pytest's ``tmp_path`` under
+    ``/private/var/folders`` exceeds.
+
+    Yields:
+        The folder, removed after the test.
+    """
+    with tempfile.TemporaryDirectory(prefix="ft-", dir="/tmp") as folder:
+        yield Path(folder)
 
 
 def _recording_opener(record: Path) -> list[str]:
@@ -161,10 +177,12 @@ def test_bridge_reports_the_opener_exit_code() -> None:
     )
 
 
-def test_bridge_rejects_over_the_socket_and_keeps_serving(tmp_path: Path) -> None:
+def test_bridge_rejects_over_the_socket_and_keeps_serving(
+    tmp_path: Path, socket_dir: Path
+) -> None:
     """The broker answers each client and survives bad payloads."""
     record = tmp_path / "opened"
-    socket_path = tmp_path / "b.sock"
+    socket_path = socket_dir / "b.sock"
     thread = threading.Thread(
         target=serve, args=(socket_path, _recording_opener(record)), daemon=True
     )
@@ -183,7 +201,9 @@ def test_browser_bridge_command_without_an_opener_only_makes_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With no host opener the command creates the folder and still succeeds."""
-    monkeypatch.setattr("ft.cli._workspace_host_browser_opener_command", lambda: None)
+    monkeypatch.setattr(
+        "ft.workspaces.workspace_host_browser_opener_command", lambda: None
+    )
     folder = tmp_path / "bridge"
     result = runner.invoke(app, ["devcontainer", "browser-bridge", str(folder)])
     assert result.exit_code == 0, result.output
@@ -193,13 +213,13 @@ def test_browser_bridge_command_without_an_opener_only_makes_the_folder(
 
 
 def test_browser_bridge_command_starts_a_validating_broker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, socket_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The command starts the real broker once and reuses it on a second run."""
     record = tmp_path / "opened"
     opener = _recording_opener(record)
     monkeypatch.setenv("DEV_FORTRESS_HOST_BROWSER_OPENER", shlex.join(opener))
-    folder = tmp_path / "bridge"
+    folder = socket_dir / "bridge"
     pid_path = folder / "browser-open.pid"
     try:
         result = runner.invoke(app, ["devcontainer", "browser-bridge", str(folder)])
@@ -231,7 +251,7 @@ def test_browser_bridge_command_replaces_a_broker_from_older_code(
 ) -> None:
     """A broker whose signature lacks the current bridge version is replaced."""
     monkeypatch.setattr(
-        "ft.cli._workspace_host_browser_opener_command", lambda: ["true"]
+        "ft.workspaces.workspace_host_browser_opener_command", lambda: ["true"]
     )
     folder = tmp_path / "bridge"
     folder.mkdir()

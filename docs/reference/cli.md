@@ -1593,7 +1593,31 @@ $ ft options [OPTIONS] COMMAND [ARGS]...
 
 **Commands**:
 
+* `add`: Add optional components to the saved...
 * `pick`: Choose optional components in a checkbox...
+
+### `ft options add`
+
+Add optional components to the saved selection.
+
+Keeps what is already saved, and ignores DEV_CONTAINER_FORTRESS_OPTIONS.
+
+For example, `ft options add shell-config-dev` turns on developer mode for
+every later bootstrap.
+
+**Usage**:
+
+```console
+$ ft options add [OPTIONS] {names}...
+```
+
+**Arguments**:
+
+* `names...`: Options to add, separated by commas or spaces.  [required]
+
+**Options**:
+
+* `--help`: Show this message and exit.
 
 ### `ft options pick`
 

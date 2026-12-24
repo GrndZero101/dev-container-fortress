@@ -98,6 +98,9 @@ name = "mybench"
 profile = "ubuntu-full"
 # local_build = "~/src/dev-container-fortress"
 trust = "full"
+ssh_signing = false
+op_service_account = false
+aws_profile = "nonprod"
 options = ["claude-code"]
 mounts = []
 extensions = []
@@ -114,6 +117,9 @@ repos = [
 | `profile` | An `ft workspace` profile from [`profiles.toml`](../../ft/workspaces/profiles.toml). It sets the image, its tool layers, and the persisted mounts. `ubuntu-base` and `ubuntu-full` have published images. |
 | `local_build` | Build the image from a Dev Fortress checkout instead of pulling the published one. A relative path is relative to the workbench folder, so `repos/dev-container-fortress` builds from a clone. |
 | `trust` | `full`, the only level today. A locked-down `sealed` level is planned in [`M5d`](../project/milestones/M5d-sealed-agent-workbench.md). |
+| `ssh_signing` | `true` makes Git sign every commit with the forwarded SSH agent's key; see [SSH and Commit Signing](#ssh-and-commit-signing). |
+| `op_service_account` | `true` installs the 1Password CLI and passes it your host's `OP_SERVICE_ACCOUNT_TOKEN`; see [1Password and AWS](#1password-and-aws). |
+| `aws_profile` | The default `AWS_PROFILE` when the profile mounts AWS state. Names that look like production are refused. |
 | `options` | Optional components installed at container start, such as `claude-code`. Host-only options, such as the tmux profiles, are rejected. |
 | `mounts` | Persisted mounts to add to the profile's, such as `aws` or `gnupg`. |
 | `extensions` | VS Code extensions to add to the defaults. |
@@ -147,6 +153,103 @@ Inside the container, log in once per workbench:
 ft identity --login github     # or gitlab
 cd repos/first-repo && ft identity --local
 ```
+
+## SSH and Commit Signing
+
+SSH works through your host's SSH agent. Private key files stay on the host:
+the renderer refuses a mount of `~/.ssh` or of a key file.
+
+VS Code forwards the agent itself. The `devcontainer` CLI does not, so a
+workbench also mounts one stable path:
+
+| Where | Path |
+| --- | --- |
+| Host | `~/.local/state/dev-container-fortress/ssh-agent.sock`, a symlink |
+| Container | `/tmp/dev-fortress-ssh-agent.sock`, which `SSH_AUTH_SOCK` names |
+
+Before each start, the host symlink is pointed at the first of these that is a
+live socket:
+
+1. `$SSH_AUTH_SOCK`, on Linux and WSL2 alike
+2. `~/.1password/agent.sock`, the 1Password agent on a Linux desktop
+3. `/dev/null`, so that a host with no agent still starts the container
+
+**1Password on Linux.** Turn on the SSH agent in the 1Password app. If another
+agent, such as GNOME Keyring, already sets `SSH_AUTH_SOCK`, export
+`SSH_AUTH_SOCK=~/.1password/agent.sock` on the host to prefer 1Password.
+
+**1Password on WSL2.** 1Password's WSL integration runs `ssh.exe` on Windows
+and provides no socket, so there is nothing to mount by itself. Either use VS
+Code, or relay the Windows agent to a socket with `socat` and `npiperelay` and
+export its path as `SSH_AUTH_SOCK`. Dev Fortress does not set up that relay.
+
+> [!NOTE]
+> The socket is resolved when the container starts. If the agent restarts, or
+> you log in to the host again, restart the container. On macOS the link is
+> always `/dev/null`, because Docker Desktop refuses to start a container that
+> mounts a host socket; use VS Code there.
+
+Check it from inside, with no key files present:
+
+```zsh
+ssh-add -l
+ssh -T git@github.com
+```
+
+Set `ssh_signing = true` and render to sign commits through the same agent. Git
+uses the first key `ssh-add -L` lists; with several, pick one inside the
+container with `git config --global user.signingkey "key::ssh-ed25519 AAAA..."`.
+Commits fail while no agent is reachable. Add the public key to your forge as a
+*signing* key, which GitHub keeps separate from authentication keys.
+
+## 1Password and AWS
+
+The 1Password desktop app cannot unlock `op` from inside a container, so a
+workbench uses a [service account](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/).
+Create one that can read only the vault this workbench needs, set
+`op_service_account = true`, and render. The first start installs `op` into the
+workbench's Homebrew volume.
+
+The token is never written to a file. It is read from the host environment of
+whichever command opens the session, so give it to that command:
+
+```bash
+export OP_SERVICE_ACCOUNT_TOKEN="$(op read 'op://Private/mybench service account/credential')"
+devcontainer up --workspace-folder ~/workbenches/mybench
+devcontainer exec --workspace-folder ~/workbenches/mybench zsh -l
+```
+
+For VS Code, start `code` from a shell that has the variable. Inside, `op read`
+then works for the vaults the service account can see. Everything running in
+the workbench, agents included, can read those vaults too.
+
+`AWS_PROFILE` defaults to `nonprod`, or to `aws_profile` from the workbench
+file. Until `~/.aws/config` in the workbench defines that profile, AWS commands
+stop with "profile could not be found" rather than fall back to another
+account. Reaching production takes a deliberate `--profile` or `export`. This
+prevents accidents only: it does not limit what the mounted credentials can do.
+
+## Claude Code in a Workbench
+
+With `claude-code` in `options`, `claude` starts with permission prompts
+bypassed. `ft workspace` and the repository's own devcontainers keep the
+prompts. The setting is a managed-settings file that each start puts in
+`/etc/claude-code/managed-settings.d/`, so a cloned repo cannot change it.
+
+A hook checks each shell command first and blocks a short list of costly
+mistakes: force-pushing `main` or `master`, or without naming a branch;
+deleting remote branches, tags, repositories, or releases; `terraform destroy`
+outside `infra/aws-test-fleet`; and bulk cloud deletes. Claude is told why, and
+you can run the command yourself. The rules, each with examples, are in
+[`deny-list.json`](../../containers/common/claude-policy/deny-list.json).
+
+> [!WARNING]
+> The deny list is a speed bump, not a security boundary. A script file or an
+> unusual spelling gets past it. Protect default branches on the forge too.
+
+To get the prompts back for one session, run `claude --permission-mode manual`.
+The policy ships in the image: if a start fails with `ft-claude-policy: command
+not found`, pull the newer image and rebuild the container.
 
 ## Building the Image Locally
 
@@ -201,14 +304,15 @@ the container reach past `repos/`:
   which amounts to root on the host
 - a bind mount of the host home directory, `/`, or a Windows drive such as
   `/mnt/c`
+- SSH key files, or the `~/.ssh` folder
 - `--privileged`, added capabilities (`--cap-add`, `capAdd`), or
   `--network host`
 
 Other sockets, such as an SSH agent, and bind mounts below the home directory
-stay allowed. The one such bind mount a workbench carries is the
-[host browser bridge](devcontainer-usage.md#host-browser-bridge) folder, so
-logins in terminal mode open the host browser; the bridge opens only `http`
-and `https` URLs.
+stay allowed. A workbench carries two such bind mounts: the SSH agent socket
+above, and the [host browser bridge](devcontainer-usage.md#host-browser-bridge)
+folder, so logins in terminal mode open the host browser; the bridge opens only
+`http` and `https` URLs.
 
 - The repos are bind-mounted, so Git hooks written into `repos/*/.git` from
   inside the container run on the host the next time host-side Git touches

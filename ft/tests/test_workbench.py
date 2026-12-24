@@ -3,23 +3,34 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
-from ft.cli import _load_workspace_profile_manifest, app
-from ft.devcontainer import browser_bridge_settings
+from ft.cli import app
+from ft.container_runtime import START_STEPS
+from ft.devcontainer import browser_bridge_settings, render_all
 from ft.workbench import (
+    CLAUDE_POLICY_COMMAND,
+    OP_INSTALL_COMMAND,
+    SSH_AGENT_CONTAINER_SOCKET,
     WorkbenchDefinition,
     guardrail_violations,
     load_workbench,
     render_workbench,
     repo_dir_name,
+    ssh_agent_settings,
+    ssh_signing_environment,
     workbench_directory,
     workbench_toml,
 )
 from typer.testing import CliRunner
+
+from ft import workspaces
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO_ROOT / "examples" / "workbench" / "example.toml"
@@ -36,7 +47,9 @@ def _render(definition: WorkbenchDefinition, toml_path: Path) -> dict[str, objec
     Returns:
         The parsed ``devcontainer.json``.
     """
-    files = render_workbench(definition, toml_path, _load_workspace_profile_manifest())
+    files = render_workbench(
+        definition, toml_path, workspaces.load_workspace_profile_manifest()
+    )
     path = workbench_directory(definition, toml_path) / ".devcontainer"
     return json.loads(files[path / "devcontainer.json"])
 
@@ -114,7 +127,9 @@ def test_render_uses_profile_mounts_and_selected_options(tmp_path: Path) -> None
     selected = definition.model_copy(update={"options": ["claude-code"]})
     content = _render(selected, tmp_path / "wb.toml")
     assert content["containerEnv"]["CLAUDE_CONFIG_DIR"] == "/home/vscode/.claude"
-    assert content["postStartCommand"] == "ft-brew-floor && ft-ensure-claude-code"
+    assert content["postStartCommand"] == (
+        "ft-brew-floor && ft-ensure-claude-code && ft-claude-policy"
+    )
 
 
 def test_render_wires_the_browser_bridge_within_the_guardrails(
@@ -123,7 +138,7 @@ def test_render_wires_the_browser_bridge_within_the_guardrails(
     """A workbench gets the browser bridge for CLI terminal mode."""
     content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
     bridge = browser_bridge_settings()
-    assert content["initializeCommand"] == bridge["initializeCommand"]
+    assert content["initializeCommand"].startswith(bridge["initializeCommand"])
     assert bridge["mount"] in content["mounts"]
     for name, value in bridge["containerEnv"].items():
         assert content["containerEnv"][name] == value
@@ -380,7 +395,7 @@ def test_clone_skips_present_repos(
     (tmp_path / "repos" / "one").mkdir(parents=True)
     commands: list[list[str]] = []
     monkeypatch.setattr(
-        "ft.cli._run_streaming_command",
+        "ft.common.run_streaming_command",
         lambda command: (
             commands.append(command) or subprocess.CompletedProcess(command, 0)
         ),
@@ -395,3 +410,172 @@ def test_clone_skips_present_repos(
             str(tmp_path / "repos" / "two"),
         ]
     ]
+
+
+def test_render_forwards_the_ssh_agent_and_mounts_no_keys(tmp_path: Path) -> None:
+    """A workbench reaches SSH keys only through the forwarded ssh_agent."""
+    content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    agent = ssh_agent_settings()
+    assert agent["mount"] in content["mounts"]
+    assert content["containerEnv"]["SSH_AUTH_SOCK"] == SSH_AGENT_CONTAINER_SOCKET
+    assert content["initializeCommand"].endswith(agent["initializeCommand"])
+    assert not any("/.ssh" in mount["source"] for mount in content["mounts"])
+    assert guardrail_violations(content) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("${localEnv:HOME}/.ssh", False),
+        ("/home/me/.ssh/id_ed25519", False),
+        ("/home/me/.ssh/agent.sock", True),
+        ("/home/me/.1password/agent.sock", True),
+    ],
+)
+def test_guardrail_ssh_agent_sockets_pass_but_key_files_fail(
+    source: str, allowed: bool
+) -> None:
+    """An agent socket may be mounted; key files and the .ssh folder may not."""
+    mount = {"source": source, "target": "/x", "type": "bind"}
+    violations = guardrail_violations({"mounts": [mount]})
+    assert (violations == []) is allowed, violations
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize("live", ["environment", "one_password", "none"])
+def test_ssh_agent_link_follows_the_live_agent(live: str, system: str) -> None:
+    """Linux links SSH_AUTH_SOCK, then 1Password, then /dev/null; macOS the last."""
+    with (
+        tempfile.TemporaryDirectory(prefix="ft-", dir="/tmp") as folder,
+        socket.socket(socket.AF_UNIX) as environment_agent,
+        socket.socket(socket.AF_UNIX) as one_password_agent,
+    ):
+        home = Path(folder)
+        (home / ".local/state/dev-container-fortress").mkdir(parents=True)
+        (home / ".1password").mkdir()
+        uname = home / "bin" / "uname"
+        uname.parent.mkdir()
+        uname.write_text(f"#!/bin/sh\necho {system}\n", encoding="utf-8")
+        uname.chmod(0o755)
+        environment = {
+            "PATH": f"{uname.parent}:{os.environ['PATH']}",
+            "SSH_AUTH_SOCK": f"{home}/gone",
+        }
+        expected = "/dev/null"
+        if live != "none":
+            expected = f"{home}/.1password/agent.sock"
+            one_password_agent.bind(expected)
+        if live == "environment":
+            expected = f"{home}/env.sock"
+            environment_agent.bind(expected)
+            environment["SSH_AUTH_SOCK"] = expected
+        if system == "Darwin":
+            expected = "/dev/null"
+        # The devcontainer CLI substitutes ${localEnv:HOME} before running it.
+        command = ssh_agent_settings()["initializeCommand"].replace(
+            "${localEnv:HOME}", folder
+        )
+        for _ in range(2):
+            subprocess.run(["sh", "-c", command], env=environment, check=True)
+        link = home / ".local/state/dev-container-fortress/ssh-agent.sock"
+        assert os.readlink(link) == expected
+
+
+def test_ssh_agent_signing_is_opt_in(tmp_path: Path) -> None:
+    """Git signs through the ssh_agent only when the workbench asks for it."""
+    plain = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert not any(key.startswith("GIT_CONFIG") for key in plain["containerEnv"])
+
+    signing = WorkbenchDefinition(name="wb", ssh_signing=True)
+    environment = _render(signing, tmp_path / "wb.toml")["containerEnv"]
+    assert ssh_signing_environment().items() <= environment.items()
+    for key, value in (("gpg.format", "ssh"), ("commit.gpgsign", "true")):
+        result = subprocess.run(
+            ["git", "config", "--get", key],
+            env={**os.environ, **environment},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.strip() == value
+
+
+def test_op_service_account_is_opt_in_and_stays_out_of_the_container_config(
+    tmp_path: Path,
+) -> None:
+    """The token comes through remoteEnv, which `docker inspect` cannot show."""
+    plain = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert "OP_SERVICE_ACCOUNT_TOKEN" not in json.dumps(plain)
+
+    definition = WorkbenchDefinition(name="wb", op_service_account=True)
+    content = _render(definition, tmp_path / "wb.toml")
+    assert content["remoteEnv"] == {
+        "OP_SERVICE_ACCOUNT_TOKEN": "${localEnv:OP_SERVICE_ACCOUNT_TOKEN}"
+    }
+    assert "OP_SERVICE_ACCOUNT_TOKEN" not in content["containerEnv"]
+    assert content["postStartCommand"].endswith(OP_INSTALL_COMMAND)
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_op_service_account_installs_the_cli_once(
+    tmp_path: Path, installed: bool
+) -> None:
+    """The start step runs brew only when op is missing."""
+    log = tmp_path / "log"
+    for name in ("brew", *(("op",) if installed else ())):
+        stub = tmp_path / name
+        stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\n', encoding="utf-8")
+        stub.chmod(0o755)
+    subprocess.run(
+        ["/bin/sh", "-c", OP_INSTALL_COMMAND], env={"PATH": str(tmp_path)}, check=True
+    )
+    calls = log.read_text(encoding="utf-8") if log.exists() else ""
+    assert calls == ("" if installed else "install --cask 1password-cli\n")
+
+
+def test_aws_profile_defaults_to_non_production(tmp_path: Path) -> None:
+    """AWS_PROFILE is set wherever AWS state is mounted, and only there."""
+    content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert content["containerEnv"]["AWS_PROFILE"] == "nonprod"
+    named = WorkbenchDefinition(name="wb", aws_profile="acme-dev")
+    content = _render(named, tmp_path / "wb.toml")
+    assert content["containerEnv"]["AWS_PROFILE"] == "acme-dev"
+
+    no_aws = WorkbenchDefinition(
+        name="wb", profile="ubuntu-gitforge", local_build=str(REPO_ROOT)
+    )
+    content = _render(no_aws, tmp_path / "wb.toml")
+    assert "AWS_PROFILE" not in content["containerEnv"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "allowed"),
+    [
+        ("nonprod", True),
+        ("non-prod", True),
+        ("acme_non_production", True),
+        ("product-dev", True),
+        ("delivery", True),
+        ("prod", False),
+        ("PROD", False),
+        ("acme-production", False),
+        ("acme_prd_admin", False),
+        ("prod2", False),
+        ("", False),
+    ],
+)
+def test_aws_profile_refuses_a_production_default(profile: str, allowed: bool) -> None:
+    """A production-looking default profile fails validation."""
+    if allowed:
+        assert WorkbenchDefinition(name="wb", aws_profile=profile)
+        return
+    with pytest.raises(ValueError, match="aws_profile"):
+        WorkbenchDefinition(name="wb", aws_profile=profile)
+
+
+def test_deny_list_policy_is_for_workbenches_only() -> None:
+    """`ft workspace` and the repo devcontainers keep permission prompts."""
+    assert CLAUDE_POLICY_COMMAND not in [step.command for step in START_STEPS]
+    for text in render_all(REPO_ROOT).values():
+        assert CLAUDE_POLICY_COMMAND not in text

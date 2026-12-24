@@ -182,6 +182,9 @@ COPY --chmod=0755 containers/common/ft-host-browser-open.sh /usr/local/bin/ft-ho
 COPY --chmod=0755 containers/common/install-shell-config.sh /usr/local/bin/install-shell-config
 COPY --chmod=0755 containers/common/start-test-target.sh /usr/local/bin/start-test-target
 COPY --chmod=0755 containers/common/ensure-claude-code.sh /usr/local/bin/ft-ensure-claude-code
+# Only workbenches turn this policy on; see claude-policy.sh.
+COPY --chmod=0755 containers/common/claude-policy.sh /usr/local/bin/ft-claude-policy
+COPY containers/common/claude-policy /usr/local/share/dev-fortress/claude-policy
 
 ARG SHELL_CONFIG_SOURCE="github"
 ARG SHELL_CONFIG_REPO_URL="https://github.com/GrndZero101/shell-config.git"

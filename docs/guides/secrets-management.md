@@ -16,9 +16,11 @@ Intentional follow-up:
 
 - `gopass` may be added as a richer alternative later, but it is not the first
   supported baseline.
-- `op` CLI integration still needs an explicit contract.
 - Hardware-token provisioning remains documented guidance rather than automatic
   setup.
+
+The 1Password CLI is supported beside `pass`; see
+[1Password CLI (`op`)](#1password-cli-op).
 
 ## Quick Start
 
@@ -200,6 +202,40 @@ uv run ft workspace reset ubuntu-secrets
 That is intentional. Persisted secrets state should only be removed with an
 explicit operator decision.
 
+## 1Password CLI (`op`)
+
+`pass` stays the baseline because it needs no account. If you already use
+1Password, use `op` instead of copying its items into `pass`. What Dev Fortress
+sets up depends on where you run it:
+
+| Where | How `op` signs in | What Dev Fortress sets up |
+| --- | --- | --- |
+| Host | The 1Password desktop app | Nothing. You install `op` and turn on the app integration |
+| Workbench | A [service account](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/) token | With `op_service_account = true`: installs `op` and passes the token through from the host environment |
+| `ft workspace` | Not supported | Nothing. Use `pass`, or a workbench |
+
+Set up the host once:
+
+1. Install the CLI: `brew install --cask 1password-cli`
+2. In the 1Password app, open **Settings > Developer** and turn on
+   **Integrate with 1Password CLI**
+3. Run `op vault list`, and approve the prompt from the app
+
+For a workbench, follow
+[1Password and AWS](workbench-usage.md#1password-and-aws).
+
+What Dev Fortress expects of you, and what it promises:
+
+- **Read secrets when you need them.** Use `op read "op://vault/item/field"` for
+  one value, or `op run --env-file .env -- <command>` to give one command its
+  variables. Commit `op://` references if you like, never the values.
+- **Give a service account one vault, read-only.** Everything that runs in the
+  workbench can read what the token can, agents included.
+- **The token stays out of files.** Dev Fortress never writes it to a workbench
+  file, an image layer, or `docker inspect` output. Losing the shell that holds
+  it costs nothing: read it again from 1Password.
+- **`ft` never calls `op`.** No Dev Fortress command needs a 1Password account.
+
 ## Readiness Checks
 
 `ft workspace auth validate <profile>` reports workspace secrets readiness in
@@ -228,41 +264,188 @@ After setup or restore, the target state is:
 These checks intentionally do not fail fresh environments. They distinguish
 structural readiness from restored usable secret material.
 
-## Restore Flow
+## Backup
 
-For a fresh or disposable environment, restore in this order:
+The baseline is one encrypted [rustic](https://rustic.cli.rs/) repository that
+holds your GPG keys and your password store together. Hosts get `rustic` from
+the Homebrew toolchain. The repository uses the restic format, so `restic` can
+read it too.
 
-1. Start the matching workspace profile once so Dev Fortress creates the mount
-   directories.
-2. Restore the GPG secret key material into `/home/vscode/.gnupg`.
-3. Restore the password store into `/home/vscode/.password-store`.
-4. Verify `gpg --list-secret-keys` shows the expected key.
-5. Verify `.password-store/.gpg-id` references the restored key.
-6. Run `pass show <known-entry>` as the final functional check.
+First decide where the repository password lives. It **must not live only in
+`pass`**: on a new machine you need it before `pass` works. Keep it in 1Password
+or on paper with your
+[offline copy](#keep-an-offline-copy).
 
-The restore source can be an offline encrypted archive, a private Git remote for
-the password store plus separately protected GPG backup material, or a future
-`rustic` repository once the backup workflow is formalized.
+Point `rustic` at the repository, in the shell that you use for the backup or
+restore. Use a different disk, a NAS mount, or a synced folder, not the disk
+that holds the keys:
 
-## Backup Guidance
+```zsh
+export RUSTIC_REPOSITORY="/path/to/backups/secrets"
+export RUSTIC_PASSWORD_COMMAND="op read op://Private/rustic-secrets/password"
+```
 
-Minimum backup set:
+Without 1Password, skip the second line and `rustic` asks for the password.
+These variables override the repository in your own `rustic.toml`; any other
+settings in that file still apply.
 
-- exported secret keys or an offline key backup
-- ownertrust if you rely on trustdb state
-- the password-store Git repository or directory
-- recovery notes for key IDs, store remotes, and hardware-token assumptions
+Then back up:
 
-Recommended direction for M7a follow-up:
+```zsh
+umask 077
+stage="$(mktemp -d)"
+gpg --export-options backup --export-secret-keys --output "$stage/secret-keys.gpg"
+gpg --export-ownertrust > "$stage/ownertrust.txt"
+cp -Rp "${GNUPGHOME:-$HOME/.gnupg}/openpgp-revocs.d" "$stage/"
+cp -Rp "${PASSWORD_STORE_DIR:-$HOME/.password-store}" "$stage/password-store"
+rustic backup --init --as-path /secrets --tag secrets "$stage"
+rm -rf "$stage"
+rustic check --read-data
+```
 
-- use the general `rustic`-oriented backup primitive for encrypted, repeatable
-  backup and restore of the GPG backup bundle plus password-store state
-- keep repository credentials and backup repository credentials outside the
-  Docker image
-- document one smoke-tested restore path for WSL, local Docker, and disposable
-  Ubuntu EC2 workspaces
+`--init` creates the repository on the first run and does nothing later. The
+staged keys stay protected by their GPG passphrase, but the revocation
+certificates are not, which is why the block removes the folder.
 
-See [Backup and Restore](../design/backup-restore.md) for the broader operator model.
+Back up after you add or extend a key, and on a schedule that fits how often
+your passwords change. If the password store is already a private Git remote,
+that remote covers the store, but not the keys that open it.
+
+## Restore
+
+Restore goes to a staging folder first, so you can look before you change
+anything. Set the two `RUSTIC_*` variables as above.
+
+### Onto a Host
+
+For a new or rebuilt machine:
+
+```zsh
+umask 077
+stage="$(mktemp -d)"
+rustic restore latest:/secrets "$stage"
+gpg --import-options restore --import "$stage/secret-keys.gpg"
+gpg --import-ownertrust "$stage/ownertrust.txt"
+gpgconf --kill gpg-agent
+store="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+[ -e "$store" ] && echo "already exists: $store" || cp -Rp "$stage/password-store" "$store"
+rm -rf "$stage"
+```
+
+If the store already exists, the block leaves it alone. Move it aside and repeat
+to replace it.
+
+### Into a Disposable Workspace
+
+Images do not include `rustic`, so restore on the host into the state folder
+that the workspace mounts, then import inside:
+
+```zsh
+profile=ubuntu-secrets
+state="${XDG_STATE_HOME:-$HOME/.local/state}/dev-container-fortress/workspaces/$profile"
+ft workspace up "$profile"
+umask 077
+rustic restore latest:/secrets "$state/state/restore"
+ft workspace enter "$profile"
+```
+
+Then, inside the workspace:
+
+```zsh
+gpg --import-options restore --import ~/.local/state/restore/secret-keys.gpg
+gpg --import-ownertrust ~/.local/state/restore/ownertrust.txt
+gpgconf --kill gpg-agent
+cp -Rp ~/.local/state/restore/password-store/. ~/.password-store/
+rm -rf ~/.local/state/restore
+```
+
+The keys now live in that profile's host-side state, which `ft workspace reset`
+keeps. When the environment is truly disposable, delete that state yourself.
+
+### Prove It Worked
+
+```zsh
+gpg --list-secret-keys --keyid-format LONG
+cat "${PASSWORD_STORE_DIR:-$HOME/.password-store}/.gpg-id"
+pass show <known-entry>
+```
+
+The key in `.gpg-id` must be in the list, and `pass show` must print the entry.
+A backup you have never restored is a guess. Restore each new backup once into
+`ubuntu-secrets`, and keep more than one snapshot.
+
+If `pass show` says `Bad passphrase` although the passphrase is right:
+
+1. Run `gpgconf --kill gpg-agent` and try again. An agent that was running
+   during the import can keep failing until it restarts.
+2. If it still fails, restore another snapshot, or restore this one on a host
+   with GnuPG 2.5. In our tests, one of about 170 exports made by GnuPG 2.5
+   (Homebrew) could not be used by GnuPG 2.4 (the Ubuntu images), although the
+   import reported success. The key itself was fine, and each backup exports it
+   afresh.
+
+See [Backup and Restore](../design/backup-restore.md) for the wider design.
+
+## Recovery and Hardware Tokens
+
+### What Each Loss Costs
+
+| You lose | You can still |
+| --- | --- |
+| The machine | Restore from the `rustic` repository, with its password |
+| The repository password | Back up again from a machine that still has the keys. The old repository cannot be opened |
+| The GPG passphrase | Nothing with that key: neither the machine nor the backup can use it. Revoke it and start again |
+| The GPG secret key and every backup | Nothing in the password store: every entry is encrypted to that key |
+| Control of the key (stolen, copied) | Revoke it, make a new key, and re-encrypt with `pass init <new-key-id>`. Then change the passwords themselves, because old copies of the store still open with the old key |
+
+### Keep an Offline Copy
+
+Keep one copy that no online account and no single disk failure can take from
+you: a USB stick in a safe place, holding a copy of the `rustic` repository.
+Write down, on paper and apart from the stick:
+
+- the repository password
+- the GPG passphrase
+- the key fingerprint, from `gpg --list-secret-keys --keyid-format LONG`
+- where the password store's Git remote is, if it has one
+
+Refresh the stick when you add or extend a key, and check it when you do:
+
+```zsh
+rustic --repository /path/to/usb/secrets check --read-data
+```
+
+GnuPG writes a revocation certificate for each new key into
+`openpgp-revocs.d`, and the backup includes it. Anyone who has that file can
+revoke your key, so treat it like the key.
+
+### Move to Another Machine
+
+Use the [restore steps](#onto-a-host) rather than copying `~/.gnupg`: agent
+sockets, locks, and file formats do not always survive a copy between systems.
+Both machines then hold the same key. To retire the old one, check `pass show`
+on the new machine first, then delete the key on the old machine with
+`gpg --delete-secret-keys <key-id>`.
+
+### Hardware Tokens
+
+Dev Fortress does not provision a YubiKey or any other token, and has not been
+tested with one. If you use one, expect this:
+
+- **Back up before you move a key.** GnuPG's `keytocard` moves the key: after
+  you save, the disk holds only a pointer to the token. A key cannot be read
+  back out of the token, so without an earlier backup a lost token means a lost
+  key.
+- **A backup made afterwards holds no usable secret key.** Keep the snapshot
+  from before the move, and note its ID with your offline copy.
+- **Keep a second token,** loaded from the same backup, if you cannot wait for
+  a replacement.
+- **Containers do not see the token.** Workspaces and workbenches pass through
+  no USB device and no GPG agent, so use a token-held key on the host. In a
+  container, use a separate subkey, or `op` in a workbench.
+- **SSH keys are a different path.** A workbench can use the host's SSH agent,
+  so an SSH key that lives on a token can work there: the host's agent asks for
+  the touch. See the [workbench guide](workbench-usage.md).
 
 ## Commit Signing
 

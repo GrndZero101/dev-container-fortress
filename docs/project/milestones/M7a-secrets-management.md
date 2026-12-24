@@ -2,8 +2,8 @@
 
 ## Status
 
-- [ ] Milestone complete
-- [x] Next candidate milestone
+- [x] Milestone complete
+- [ ] Next candidate milestone
 
 ## Objective
 
@@ -13,10 +13,10 @@ workflows across both persistent and ephemeral environments.
 ## Exit Criteria
 
 - [x] GPG setup and key-management workflow is documented for local use
-- [ ] Backup, restore, transfer, and offline key-handling guidance exists
+- [x] Backup, restore, transfer, and offline key-handling guidance exists
 - [x] `pass` or `gopass` setup is documented and integrated with the chosen GPG workflow
-- [ ] `op` CLI integration expectations are documented and wired where appropriate
-- [ ] Secure backup and restore guidance exists for secret material across multiple environments
+- [x] `op` CLI integration expectations are documented and wired where appropriate
+- [x] Secure backup and restore guidance exists for secret material across multiple environments
 - [x] The secrets workflow includes an explicit restore story for fresh or disposable environments
 - [x] The supported secrets-management baseline is explicit in operator docs
 
@@ -43,21 +43,21 @@ workflows across both persistent and ephemeral environments.
 
 ### M7a-3 Add OP CLI integration contract
 
-- [ ] Problem: 1Password CLI integration is desirable but not yet scoped
-- [ ] Scope: define how `op` fits into the local operator workflow and what Dev Fortress should wire automatically
-- [ ] Acceptance: operator expectations and setup steps are documented
+- [x] Problem: 1Password CLI integration is desirable but not yet scoped
+- [x] Scope: define how `op` fits into the local operator workflow and what Dev Fortress should wire automatically
+- [x] Acceptance: operator expectations and setup steps are documented
 
 ### M7a-4 Document recovery and hardware-token considerations
 
-- [ ] Problem: secrets workflows are not daily-driver safe without recovery guidance
-- [ ] Scope: document offline backup, restore, transfer, and YubiKey-adjacent considerations
-- [ ] Acceptance: docs cover recovery and hardware-token expectations truthfully
+- [x] Problem: secrets workflows are not daily-driver safe without recovery guidance
+- [x] Scope: document offline backup, restore, transfer, and YubiKey-adjacent considerations
+- [x] Acceptance: docs cover recovery and hardware-token expectations truthfully
 
 ### M7a-5 Add secure backup and restore baseline
 
-- [ ] Problem: secret material needs an encrypted backup and restore story across machines and disposable environments
-- [ ] Scope: define the baseline backup tool and workflow, with `rustic` as an expected candidate
-- [ ] Acceptance: the backup and restore workflow is explicit, encrypted, and repeatable
+- [x] Problem: secret material needs an encrypted backup and restore story across machines and disposable environments
+- [x] Scope: define the baseline backup tool and workflow, with `rustic` as an expected candidate
+- [x] Acceptance: the backup and restore workflow is explicit, encrypted, and repeatable
 
 ### M7a-6 Document ephemeral-environment restore workflow
 

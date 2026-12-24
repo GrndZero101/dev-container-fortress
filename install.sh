@@ -17,6 +17,7 @@ INSTALL_OPTIONS="${DEV_CONTAINER_FORTRESS_OPTIONS:-}"
 INSTALL_INTERACTIVE="${DEV_CONTAINER_FORTRESS_INTERACTIVE:-0}"
 WORKSPACE_IMAGE="${DEV_CONTAINER_FORTRESS_WORKSPACE_IMAGE:-local}"
 UV_WAS_INSTALLED=0
+INSTALL_DEVELOPER="${DEV_CONTAINER_FORTRESS_DEVELOPER:-0}"
 
 # The daily-driver workspace profile that workspace mode prepares.
 WORKSPACE_PROFILE="ubuntu-full"
@@ -28,7 +29,10 @@ SUPPORTED_UBUNTU_VERSIONS="26.04 26.10 24.04"
 # python3-apt backs Ansible's apt module, and sudo backs become for root users.
 UBUNTU_PREREQ_PACKAGES="ca-certificates curl git zsh python3 python3-apt sudo"
 
+HOMEBREW_INSTALLER_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+
 PLATFORM_SUPPORTED=0
+PLATFORM_IS_MACOS=0
 PLATFORM_IS_WSL=0
 PLATFORM_LABEL=""
 SUDO_KEEPALIVE_PID=""
@@ -71,6 +75,7 @@ die() {
 print_usage() {
   cat <<'USAGE'
 Usage: install.sh [--mode host|cli|workspace] [--options LIST] [--interactive]
+                  [--developer]
                   [--workspace-image local|published]
                   [--dir PATH] [--ref REF] [--repo URL]
 
@@ -78,25 +83,31 @@ Pass flags through curl with: curl -fsSL .../install.sh | sh -s -- --mode cli
 
 Modes:
   host       Default. Install prerequisites, ft, and converge this machine
-             with the localhost host bootstrap (Ubuntu and WSL2 Ubuntu).
+             with the localhost host bootstrap (Ubuntu, WSL2 Ubuntu, macOS).
   cli        Install only the checkout, uv, ft, and Ansible.
   workspace  Thin host: prerequisites, Docker, and ft, plus the ubuntu-full
              daily-driver workspace image. Enter it with
-             `ft workspace enter ubuntu-full`.
+             `ft workspace enter ubuntu-full`. Ubuntu and WSL2 Ubuntu only.
 
 Workspace image (workspace mode only):
   --workspace-image local      Default. Build the image on this machine.
   --workspace-image published  Pull the CI-published image (amd64 only) instead.
 
 Optional components are installed only when selected, and only in host mode:
-claude-code, and at most one tmux profile (tmux-minimal, tmux-full, or
-tmux-raidboss; without one, tmux keeps its stock settings):
+claude-code, shell-config-dev (run a ../shell-config clone as the login shell),
+and at most one tmux profile (tmux-minimal, tmux-full, or tmux-raidboss;
+without one, tmux keeps its stock settings):
   --options LIST   Comma-separated options for this run, or none.
   --interactive    Pick options in a checkbox list and save the choice
                    (needs a terminal; run `ft options` later to review).
 
+Developer setup (host mode only), to work on Dev Fortress and shell-config:
+  --developer      Save the shell-config-dev option and any --options, install
+                   the Git hooks, and offer a GitHub login.
+
 Every flag has an environment variable: DEV_CONTAINER_FORTRESS_MODE,
 DEV_CONTAINER_FORTRESS_OPTIONS, DEV_CONTAINER_FORTRESS_INTERACTIVE=1,
+DEV_CONTAINER_FORTRESS_DEVELOPER=1,
 DEV_CONTAINER_FORTRESS_WORKSPACE_IMAGE, DEV_CONTAINER_FORTRESS_DIR,
 DEV_CONTAINER_FORTRESS_REF, and DEV_CONTAINER_FORTRESS_REPO. Host mode makes
 zsh the login shell; set DEV_CONTAINER_FORTRESS_MANAGE_LOGIN_SHELL=0 to keep
@@ -104,7 +115,8 @@ the current shell.
 
 Git identity: DEV_CONTAINER_FORTRESS_GIT_NAME and DEV_CONTAINER_FORTRESS_GIT_EMAIL
 set it without a prompt; otherwise a terminal is asked for a missing identity.
-DEV_CONTAINER_FORTRESS_FORGE_LOGIN=github or gitlab also starts a forge login.
+DEV_CONTAINER_FORTRESS_FORGE_LOGIN=github or gitlab also starts a forge login;
+none skips the one that --developer offers.
 USAGE
 }
 
@@ -132,6 +144,10 @@ parse_args() {
         INSTALL_INTERACTIVE=1
         shift
         ;;
+      --developer)
+        INSTALL_DEVELOPER=1
+        shift
+        ;;
       -h | --help)
         print_usage
         exit 0
@@ -147,6 +163,9 @@ parse_args() {
     host | cli | workspace) ;;
     *) die "unknown mode: $INSTALL_MODE (expected host, cli, or workspace)" ;;
   esac
+  if [ "$INSTALL_DEVELOPER" = "1" ] && [ "$INSTALL_MODE" != "host" ]; then
+    die "--developer needs host mode, not $INSTALL_MODE"
+  fi
   case "$WORKSPACE_IMAGE" in
     local | published) ;;
     *) die "unknown workspace image source: $WORKSPACE_IMAGE (expected local or published)" ;;
@@ -157,13 +176,15 @@ parse_args() {
 # Arguments:
 #   None.
 # Returns:
-#   None. Sets PLATFORM_SUPPORTED and PLATFORM_LABEL.
+#   None. Sets PLATFORM_SUPPORTED (Ubuntu), PLATFORM_IS_MACOS, and
+#   PLATFORM_LABEL.
 detect_platform() {
   kernel=$(uname -s)
   case "$kernel" in
     Linux) ;;
     Darwin)
       PLATFORM_LABEL="macOS"
+      PLATFORM_IS_MACOS=1
       return
       ;;
     *)
@@ -325,6 +346,60 @@ install_ubuntu_prereqs() {
   # The package list is intentionally word-split into separate arguments.
   # shellcheck disable=SC2086
   run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages
+}
+
+# Purpose: Print the Homebrew prefix this Mac uses.
+# Arguments:
+#   None.
+# Returns:
+#   Prints the prefix: Homebrew's own HOMEBREW_PREFIX when set, else the
+#   default for the CPU.
+macos_homebrew_prefix() {
+  if [ -n "${HOMEBREW_PREFIX:-}" ]; then
+    printf '%s\n' "$HOMEBREW_PREFIX"
+  elif [ "$(uname -m)" = "arm64" ]; then
+    printf '%s\n' "/opt/homebrew"
+  else
+    printf '%s\n' "/usr/local"
+  fi
+}
+
+# Purpose: Install the Xcode Command Line Tools and Homebrew when missing.
+# Arguments:
+#   None.
+# Returns:
+#   None. Exits when either is still missing afterwards.
+# Side effects:
+#   Homebrew's official installer installs both, without a prompt or a dialog
+#   once sudo is authenticated. A Mac that has both is not changed, and needs
+#   no password unless its login shell is not zsh. Puts brew on PATH.
+install_macos_prereqs() {
+  if [ "$(id -u)" = "0" ]; then
+    die "run the installer as your normal user on macOS; Homebrew refuses to run as root"
+  fi
+  brew_prefix=$(macos_homebrew_prefix)
+  if xcode-select -p >/dev/null 2>&1 && [ -x "$brew_prefix/bin/brew" ]; then
+    log_step "Native prerequisites already installed"
+    case "$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null)" in
+      */zsh) ;;
+      *) acquire_privilege ;;
+    esac
+  else
+    acquire_privilege
+    log_step "Installing the Xcode Command Line Tools and Homebrew; this takes a few minutes"
+    brew_installer=$(mktemp "${TMPDIR:-/tmp}/homebrew-install.XXXXXX")
+    curl -fsSL "$HOMEBREW_INSTALLER_URL" -o "$brew_installer" ||
+      die "could not download the Homebrew installer from $HOMEBREW_INSTALLER_URL"
+    # Under curl | sh, stdin is this script, so keep it from the child.
+    NONINTERACTIVE=1 /bin/bash "$brew_installer" </dev/null ||
+      die "the Homebrew installer failed; fix the problem above, then rerun this installer"
+    rm -f "$brew_installer"
+    xcode-select -p >/dev/null 2>&1 ||
+      die "the Xcode Command Line Tools are still missing; run 'xcode-select --install', then rerun this installer"
+    [ -x "$brew_prefix/bin/brew" ] || die "Homebrew is still missing from $brew_prefix"
+  fi
+  PATH="$brew_prefix/bin:$PATH"
+  export PATH
 }
 
 # Purpose: Check optional tooling needed for the first container validation loop.
@@ -553,6 +628,36 @@ run_workspace_image_step() {
   fi
 }
 
+# Purpose: Prepare this checkout for working on Dev Fortress itself.
+# Arguments:
+#   $1: Repository directory.
+# Returns:
+#   None. Exits when an option is invalid.
+# Side effects:
+#   Saves shell-config-dev and any --options to options.toml, so later
+#   bootstraps keep them, and installs the checkout's Git hooks. Makes the
+#   identity step offer a GitHub login unless the caller chose otherwise.
+run_developer_step() {
+  destination=$1
+  log_step "Setting up developer mode"
+  developer_options=shell-config-dev
+  if [ -n "$INSTALL_OPTIONS" ] && [ "$INSTALL_OPTIONS" != "none" ]; then
+    developer_options="$developer_options,$INSTALL_OPTIONS"
+  fi
+  (cd "$destination" && uv run ft options add "$developer_options") ||
+    die "could not save the options: $developer_options"
+  # The saved selection applies now, so the variable must not override it.
+  unset DEV_CONTAINER_FORTRESS_OPTIONS
+  (cd "$destination" && uv run pre-commit install) ||
+    warn_step "the Git hooks were not installed; run 'uv run pre-commit install' in $destination later"
+  DEV_CONTAINER_FORTRESS_FORGE_LOGIN="${DEV_CONTAINER_FORTRESS_FORGE_LOGIN:-github}"
+  if [ "$DEV_CONTAINER_FORTRESS_FORGE_LOGIN" = "none" ]; then
+    unset DEV_CONTAINER_FORTRESS_FORGE_LOGIN
+  else
+    export DEV_CONTAINER_FORTRESS_FORGE_LOGIN
+  fi
+}
+
 # Purpose: Settle which optional components the host bootstrap installs.
 # Arguments:
 #   $1: Repository directory.
@@ -565,7 +670,9 @@ run_workspace_image_step() {
 #   applies. A missing terminal or a cancelled picker never fails the install.
 run_options_step() {
   destination=$1
-  if [ -n "$INSTALL_OPTIONS" ]; then
+  if [ "$INSTALL_DEVELOPER" = "1" ]; then
+    run_developer_step "$destination"
+  elif [ -n "$INSTALL_OPTIONS" ]; then
     DEV_CONTAINER_FORTRESS_OPTIONS=$INSTALL_OPTIONS
     export DEV_CONTAINER_FORTRESS_OPTIONS
   fi
@@ -596,6 +703,10 @@ run_options_step() {
 run_identity_step() {
   destination=$1
   log_step "Checking the Git identity"
+  # On a fresh host, the bootstrap has just installed gh and glab here, but this
+  # process still has the old PATH. Last, so nothing else changes provider.
+  PATH="$PATH:${HOMEBREW_PREFIX:-/home/linuxbrew/.linuxbrew}/bin"
+  export PATH
   # Under curl | sh, stdin is this script, so prompts must read the terminal.
   # Without a usable terminal, stdin is /dev/null and ft skips with a hint.
   if (: </dev/tty) 2>/dev/null; then
@@ -626,8 +737,10 @@ main() {
     else
       log_step "Native prerequisites already installed"
     fi
+  elif [ "$PLATFORM_IS_MACOS" = "1" ] && [ "$INSTALL_MODE" = "host" ]; then
+    install_macos_prereqs
   elif [ "$INSTALL_MODE" != "cli" ]; then
-    die "$INSTALL_MODE mode supports Ubuntu and WSL2 Ubuntu, not ${PLATFORM_LABEL}; macOS is the next planned platform. Use --mode cli to install only the ft CLI"
+    die "$INSTALL_MODE mode does not support ${PLATFORM_LABEL}. host mode supports Ubuntu, WSL2 Ubuntu, and macOS; workspace mode supports Ubuntu and WSL2 Ubuntu. Use --mode cli to install only the ft CLI"
   else
     log_step "Checking required prerequisites"
     require_command git

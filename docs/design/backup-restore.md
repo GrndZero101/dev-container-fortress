@@ -81,6 +81,9 @@ Excluded state:
 - unencrypted scratch exports
 - backup repository credentials
 
+This profile is implemented as documented commands, not yet as an `ft` command;
+see [Secrets Management](../guides/secrets-management.md#backup).
+
 Recommended restore verification:
 
 ```zsh

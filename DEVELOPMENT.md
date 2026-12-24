@@ -17,39 +17,28 @@ contributor needs on top.
 From a fresh Ubuntu install (bare metal, WSL2, or EC2) to a development
 workstation plus a workbench for agentic development.
 
-**1. Install the workstation.** Follow the [quickstart](docs/quickstart.md),
-with two differences:
+**1. Install the workstation, in developer mode.** Start from the folder that
+holds your source trees:
 
-- start from the folder that holds your source trees, such as `~/src`, instead
-  of `~`. The installer's checkout is a normal Git clone, and it is the one
-  you develop in
-- add `--options claude-code`
+```sh
+mkdir -p ~/src && cd ~/src && curl -fsSL https://raw.githubusercontent.com/GrndZero101/dev-container-fortress/main/install.sh | sh -s -- --developer --options claude-code
+```
 
-To install a branch that is not merged yet, add `--ref <branch>`; see
+On top of the [quickstart](docs/quickstart.md), `--developer`:
+
+- clones `shell-config` beside the Dev Fortress checkout and runs your login
+  shell from that clone; see [Development Layout](#development-layout)
+- saves `shell-config-dev` and your `--options` for later bootstraps
+- installs the Git hooks in the Dev Fortress checkout
+- offers a GitHub login. Set `DEV_CONTAINER_FORTRESS_FORGE_LOGIN` to `gitlab`
+  or `none` to change that
+
+Both checkouts are normal Git clones, and they are the ones you develop in. To
+install a branch that is not merged yet, see
 [Testing a branch](docs/quickstart.md#testing-a-branch).
 
-**2. Clone `shell-config` beside it.**
-
-```sh
-cd ~/src
-git clone https://github.com/GrndZero101/shell-config.git
-```
-
-**3. Developer setup.** Open a new terminal, which starts the managed zsh and
-picks up the `docker` group, then:
-
-```sh
-cd ~/src/dev-container-fortress
-uv run pre-commit install
-ft identity --login github
-```
-
-Set the terminal font as
-[quickstart step 5](docs/quickstart.md#abc-5-set-the-terminal-font-recommended)
-describes.
-
-**4. Agent workbench.** Compose a devcontainer holding the repos you want
-agents to work on:
+**2. Add a workbench for agents.** Open a new terminal, which starts the managed
+zsh and picks up the `docker` group on Linux, then:
 
 ```sh
 ft workbench init devops --profile ubuntu-full --options claude-code \
@@ -59,10 +48,13 @@ ft workbench clone devops
 code ~/workbenches/devops
 ```
 
-Choose "Reopen in Container", or use terminal mode with
+Choose "Reopen in Container", or replace the last command with
 `devcontainer up --workspace-folder ~/workbenches/devops`. Inside, run
 `ft identity --login github`, then `claude`. Details:
 [workbench usage](docs/guides/workbench-usage.md).
+
+The terminal font stays a
+[separate step](docs/quickstart.md#abc-5-set-the-terminal-font-recommended).
 
 > [!TIP]
 > To run the workbench on an image built from your checkout rather than the
@@ -74,15 +66,6 @@ The workbench holds its own clones under `repos/`, separate from `~/src`.
 That is deliberate: an agent in the workbench reaches only `repos/`, never your
 host checkouts. Use the `~/src` clones for the host-side loops below, such as
 container builds, which need the host's Docker.
-
-> [!IMPORTANT]
-> Your login shell runs the installed `~/.config/shell-config`, not
-> `~/src/shell-config`, and re-running the host bootstrap resets it to `main`.
-> Do not edit it. Try `shell-config` changes in a container or workspace, which
-> mount or stage the sibling clone; see
-> [Shell-Config Changes](#shell-config-changes). Running the host shell from
-> your clone is planned in
-> [`M5e`](docs/project/milestones/M5e-developer-workstation.md).
 
 ## Development Layout
 
@@ -99,17 +82,33 @@ Keep both repos as sibling clones and treat them as the source of truth:
 - the installed `${XDG_CONFIG_HOME:-$HOME/.config}/shell-config` is runtime
   state that the host bootstrap manages, not a place to edit
 
+To live in your `shell-config` changes on the host, use developer mode. The
+installer's `--developer` turns it on; on a machine you already set up, run:
+
+```zsh
+ft options add shell-config-dev
+ft host bootstrap localhost
+```
+
+The bootstrap clones `../shell-config` when it is missing and links your login
+shell to it. After that it never fetches, switches branches, or resets that
+clone. Save the option rather than passing `--options` once: a later bootstrap
+without it links the login shell back to the managed copy, and leaves your
+clone as it is. Developer mode applies to this machine only, not to remote
+targets.
+
 ## Platforms
 
 Ubuntu, on bare metal or WSL2, is the supported developer platform; the
 developer path above covers it.
 
-macOS supports only the installer's `cli` mode today, and macOS host mode is
-planned in `M5e`. To contribute from macOS, install `git`, `rsync`, and Docker
-Desktop (`brew install git rsync` and `brew install --cask docker`), confirm
+On macOS the same installer converges the Mac; see the
+[macOS notes](docs/quickstart.md#on-macos). To contribute without converging
+it, install `git`, `rsync`, and a container runtime such as Colima
+(`brew install git rsync colima docker docker-buildx`), confirm
 `docker buildx version` works, then use the
 [manual clone](docs/quickstart.md#manual-clone). That gives you `ft`, the
-tests, and the container loops, without converging the Mac itself.
+tests, and the container loops.
 
 ## Checks
 
@@ -135,6 +134,20 @@ uv run pre-commit run --all-files
 - `zsh -n`, `sh -n`, and `bash -n` syntax checks for the repo's shell
   entrypoints
 
+### Where `ft` Code Lives
+
+| Path under `ft/src/ft/` | Holds |
+| --- | --- |
+| `commands/` | The Typer commands, one module per group: options, help text, and light argument handling |
+| `cli.py` | Only the assembly of those groups, in help order |
+| `hosts.py`, `containers.py`, `workspaces.py`, `infra.py`, `ssh.py`, and others | The logic, one area per module |
+| `common.py` | Process, path, prompt, and output helpers that every area uses |
+
+No module imports from `ft.cli`. Call another area through its module, as in
+`common.run_command(...)`, so a test patches one place:
+`monkeypatch.setattr("ft.common.run_command", fake)`. Command tests live in
+`ft/tests/commands/`, one file per group.
+
 ### The CLI Reference
 
 [`docs/reference/cli.md`](docs/reference/cli.md) is generated from the Typer
@@ -157,16 +170,20 @@ no help text.
 
 1. `Lint and test`: the full pre-commit suite, `pytest ft/tests`, and
    `terraform fmt -check` plus `terraform validate` for every stack under `infra/`
-2. `Build and smoke test`: builds each image in the matrix and runs its
-   in-image smoke checks once the first job passes
+2. `Installer on stock Ubuntu`: runs `install.sh --mode cli` in a plain
+   `ubuntu:26.04` container
+3. `Build and smoke test`: builds each image in the matrix on amd64 and arm64
+   runners and runs its in-image smoke checks. Arch is amd64 only
 
-Only pushes to `main` and `v*` tags publish images to GHCR. Feature branches
+The last two start once the first passes.
+
+Only pushes to `main` and `v*` tags publish images to GHCR, for amd64 only. Feature branches
 build and test without publishing. Pull requests from forks trigger the same
 checks; same-repository pull requests reuse their branch push run.
 
-Both jobs run on a pinned Ubuntu LTS runner (`ubuntu-26.04`), not
+Every job runs on a pinned Ubuntu LTS runner (`ubuntu-26.04`), not
 `ubuntu-latest`, so the runner OS only changes when the workflow is edited. When
-a new Ubuntu LTS runner label is generally available, bump both `runs-on`
+a new Ubuntu LTS runner label is generally available, bump all `runs-on`
 values together and let the branch CI run prove the move.
 
 > [!NOTE]
@@ -252,6 +269,10 @@ Agents and scripts should read structured results rather than tables:
 ft doctor --json
 ft container validate --json ubuntu
 ```
+
+Their fields are declared in [`ft/src/ft/reports.py`](ft/src/ft/reports.py) and
+tested; treat a change to one as breaking. The `detail` and `next_step` wording
+is for people and may change.
 
 ## Completion
 

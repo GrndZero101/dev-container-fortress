@@ -215,6 +215,35 @@ That means they should:
 - Devcontainer build args may expose opt-in environment hooks such as `DEV_CONTAINER_FORTRESS_CA_CERT_DIR` when they are needed for corporate networks.
 - Devcontainer `mounts` persist only the paths in the persisted state contract, as named volumes keyed by `${devcontainerId}`.
 
+### What a Full Workbench Protects
+
+A workbench at trust level `full` protects the host's disk, not the accounts
+its credentials reach.
+
+| Protected by the container | Not protected |
+| --- | --- |
+| The host OS, packages, and services | Anything the credentials inside it reach: forges, cloud accounts, SSH hosts, and the 1Password vaults its service account can read |
+| The host home directory, dotfiles, SSH private keys, and host-side tools | The bind-mounted `repos/`: uncommitted work can be lost, and Git hooks written there run on the host the next time host-side Git touches that repo |
+| Other host checkouts outside `repos/` | The network: the LAN, host services, and cloud metadata are as reachable as from the host |
+| The Windows side of a WSL2 host | Prompt injection: content an agent reads can steer it toward anything in this column |
+
+What enforces the left column, or lowers the risk in the right one:
+
+| Control | Kind | Where |
+| --- | --- | --- |
+| No container-runtime socket, host home, host root, Windows drive, or SSH key mount; no `--privileged`, added capability, or host network | Enforced | `ft workbench render` and `--check` |
+| The browser bridge opens only `http` and `https` URLs | Enforced | `ft.browser_bridge`, on the host |
+| SSH and commit signing use the host's forwarded agent, so keys can be used but not copied | Enforced | the rendered agent mount |
+| The 1Password token travels in `remoteEnv`, so it is not in the container's configuration; the vault's own scope is the limit | Reduces risk | `op_service_account` |
+| `AWS_PROFILE` starts at a non-production profile | Reduces risk | `aws_profile` |
+| Claude Code runs without permission prompts, and a hook blocks a short list of costly commands | Reduces risk | `ft-claude-policy`; the list is `containers/common/claude-policy/deny-list.json` |
+
+- Passwordless `sudo` stays. Without a runtime socket, `--privileged`, or a host
+  mount, root in the container does not reach the host.
+- The "reduces risk" controls prevent accidents. A process in the container can
+  get around each of them, so do not count them as a boundary.
+- Container and kernel escapes are out of scope at this level.
+
 ## Portability Contract
 
 - Ubuntu, Alpine, and Arch should converge on the same runtime model where practical.

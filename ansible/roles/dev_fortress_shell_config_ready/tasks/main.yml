@@ -81,11 +81,13 @@
     path: "{{ dev_container_fortress_shell_config_state_file_effective }}"
   register: dev_fortress_shell_config_ready_active_profile_stat
 
+# macOS has no getent; the report falls back to the gathered user_shell there.
 - name: Read passwd entry for the target user
   ansible.builtin.getent:
     database: passwd
     key: "{{ dev_fortress_target_contract_host.user }}"
   register: dev_fortress_shell_config_ready_passwd_entry
+  when: ansible_facts['os_family'] != 'Darwin'
 
 - name: Read saved shell-config active profile
   ansible.builtin.slurp:
@@ -146,7 +148,7 @@
               and dev_fortress_shell_config_ready_passwd_entry.ansible_facts.getent_passwd is defined
               and dev_fortress_target_contract_host.user in dev_fortress_shell_config_ready_passwd_entry.ansible_facts.getent_passwd
             )
-            else ''
+            else ansible_facts['user_shell'] | default('')
           }}
         matches_expected: >-
           {{

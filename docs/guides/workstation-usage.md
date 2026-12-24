@@ -148,7 +148,8 @@ which files they manage.
 
 - host-side corporate CA support. It exists only for image builds; see
   [Container Usage](container-usage.md#optional-corporate-ca-support)
-- macOS host convergence
+- a proven cold run of macOS host mode; see the
+  [macOS notes](../quickstart.md#on-macos)
 - editor configuration beyond the kickstart Neovim launcher
 
 ## Disposable SSH Targets

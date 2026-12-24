@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions"
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /usr/local/share/dev-fortress/claude-policy/deny_list_hook.py || exit 2",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
