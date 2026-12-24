@@ -16,9 +16,11 @@ Intentional follow-up:
 
 - `gopass` may be added as a richer alternative later, but it is not the first
   supported baseline.
-- `op` CLI integration still needs an explicit contract.
 - Hardware-token provisioning remains documented guidance rather than automatic
   setup.
+
+The 1Password CLI is supported beside `pass`; see
+[1Password CLI (`op`)](#1password-cli-op).
 
 ## Quick Start
 
@@ -199,6 +201,40 @@ uv run ft workspace reset ubuntu-secrets
 `reset` does not delete the persisted host-side GPG or password-store state.
 That is intentional. Persisted secrets state should only be removed with an
 explicit operator decision.
+
+## 1Password CLI (`op`)
+
+`pass` stays the baseline because it needs no account. If you already use
+1Password, use `op` instead of copying its items into `pass`. What Dev Fortress
+sets up depends on where you run it:
+
+| Where | How `op` signs in | What Dev Fortress sets up |
+| --- | --- | --- |
+| Host | The 1Password desktop app | Nothing. You install `op` and turn on the app integration |
+| Workbench | A [service account](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/) token | With `op_service_account = true`: installs `op` and passes the token through from the host environment |
+| `ft workspace` | Not supported | Nothing. Use `pass`, or a workbench |
+
+Set up the host once:
+
+1. Install the CLI: `brew install --cask 1password-cli`
+2. In the 1Password app, open **Settings > Developer** and turn on
+   **Integrate with 1Password CLI**
+3. Run `op vault list`, and approve the prompt from the app
+
+For a workbench, follow
+[1Password and AWS](workbench-usage.md#1password-and-aws).
+
+What Dev Fortress expects of you, and what it promises:
+
+- **Read secrets when you need them.** Use `op read "op://vault/item/field"` for
+  one value, or `op run --env-file .env -- <command>` to give one command its
+  variables. Commit `op://` references if you like, never the values.
+- **Give a service account one vault, read-only.** Everything that runs in the
+  workbench can read what the token can, agents included.
+- **The token stays out of files.** Dev Fortress never writes it to a workbench
+  file, an image layer, or `docker inspect` output. Losing the shell that holds
+  it costs nothing: read it again from 1Password.
+- **`ft` never calls `op`.** No Dev Fortress command needs a 1Password account.
 
 ## Readiness Checks
 

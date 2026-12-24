@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 62 tasks · 16 done · 0 doing · 17 blocked
+> 62 tasks · 17 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -51,9 +51,9 @@
 - [ ] T-0021 Add a milestone-level verification recipe or command — waiting on T-0020
 - [ ] T-0022 Unify just recipes around the intended ft paths — waiting on T-0020
 
-## M-0007 M7a: Secrets management (0/3)
+## M-0007 M7a: Secrets management (1/3)
 
-- [ ] T-0023 M7a-3: Define the op CLI integration contract
+- [x] T-0023 M7a-3: Define the op CLI integration contract — done 2026-12-24
 - [ ] T-0024 M7a-4: Document recovery and hardware-token considerations
 - [ ] T-0025 M7a-5: Add the secure backup and restore baseline (rustic expected)
 
