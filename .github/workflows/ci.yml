@@ -30,8 +30,8 @@ env:
 # pulls about 2 GB smaller; a workspace's first start installs the floor into
 # its volume. The smoke test runs that same first-start path.
 #
-# Both jobs pin the runner to an Ubuntu LTS label instead of ubuntu-latest, so a
-# runner OS change is a deliberate edit here. Bump both when a new LTS lands.
+# Every job pins the runner to an Ubuntu LTS label instead of ubuntu-latest, so a
+# runner OS change is a deliberate edit here. Bump them together when a new LTS lands.
 jobs:
   checks:
     name: Lint and test
@@ -73,6 +73,33 @@ jobs:
             terraform -chdir="${stack}" init -backend=false -input=false >/dev/null
             terraform -chdir="${stack}" validate
           done
+
+  installer:
+    name: Installer on stock Ubuntu
+    needs: checks
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          # The installer clones this checkout, so give it the full history.
+          fetch-depth: 0
+
+      # A stock image has no git, zsh, curl, or sudo, so this proves that the
+      # installer brings its own prerequisites. host mode needs systemd.
+      - name: Run install.sh in cli mode
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -e REF="$GITHUB_SHA" ubuntu:26.04 sh -c '
+            set -e
+            # A root-owned copy, or git refuses the clone as "dubious ownership".
+            cp -r /src /tmp/src
+            cd /root
+            sh /src/install.sh --mode cli --repo /tmp/src --ref "$REF"
+            export PATH="$HOME/.local/bin:$PATH"
+            ft --help >/dev/null
+            ansible-playbook --version
+            zsh --version
+          '
 
   images:
     name: Build and smoke test ${{ matrix.name }}

@@ -172,16 +172,20 @@ no help text.
 
 1. `Lint and test`: the full pre-commit suite, `pytest ft/tests`, and
    `terraform fmt -check` plus `terraform validate` for every stack under `infra/`
-2. `Build and smoke test`: builds each image in the matrix and runs its
-   in-image smoke checks once the first job passes
+2. `Installer on stock Ubuntu`: runs `install.sh --mode cli` in a plain
+   `ubuntu:26.04` container
+3. `Build and smoke test`: builds each image in the matrix and runs its
+   in-image smoke checks
+
+The last two start once the first passes.
 
 Only pushes to `main` and `v*` tags publish images to GHCR. Feature branches
 build and test without publishing. Pull requests from forks trigger the same
 checks; same-repository pull requests reuse their branch push run.
 
-Both jobs run on a pinned Ubuntu LTS runner (`ubuntu-26.04`), not
+Every job runs on a pinned Ubuntu LTS runner (`ubuntu-26.04`), not
 `ubuntu-latest`, so the runner OS only changes when the workflow is edited. When
-a new Ubuntu LTS runner label is generally available, bump both `runs-on`
+a new Ubuntu LTS runner label is generally available, bump all `runs-on`
 values together and let the branch CI run prove the move.
 
 > [!NOTE]
