@@ -134,6 +134,20 @@ uv run pre-commit run --all-files
 - `zsh -n`, `sh -n`, and `bash -n` syntax checks for the repo's shell
   entrypoints
 
+### Where `ft` Code Lives
+
+| Path under `ft/src/ft/` | Holds |
+| --- | --- |
+| `commands/` | The Typer commands, one module per group: options, help text, and light argument handling |
+| `cli.py` | Only the assembly of those groups, in help order |
+| `hosts.py`, `containers.py`, `workspaces.py`, `infra.py`, `ssh.py`, and others | The logic, one area per module |
+| `common.py` | Process, path, prompt, and output helpers that every area uses |
+
+No module imports from `ft.cli`. Call another area through its module, as in
+`common.run_command(...)`, so a test patches one place:
+`monkeypatch.setattr("ft.common.run_command", fake)`. Command tests live in
+`ft/tests/commands/`, one file per group.
+
 ### The CLI Reference
 
 [`docs/reference/cli.md`](docs/reference/cli.md) is generated from the Typer

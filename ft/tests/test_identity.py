@@ -16,8 +16,6 @@ from ft.identity import (
 )
 from typer.testing import CliRunner
 
-from ft import cli
-
 runner = CliRunner()
 
 
@@ -110,7 +108,8 @@ def test_identity_keeps_existing_identity_without_explicit_values(
     git_home.write_text("[user]\n\tname = Kept\n\temail = kept@example.com\n")
     monkeypatch.setattr("ft.common.stdin_is_interactive", lambda: True)
     monkeypatch.setattr(
-        "ft.cli._prompt_identity_field", lambda *_: pytest.fail("should not prompt")
+        "ft.commands.setup._prompt_identity_field",
+        lambda *_: pytest.fail("should not prompt"),
     )
 
     result = runner.invoke(app, ["identity"])
@@ -181,10 +180,11 @@ def test_identity_login_skips_without_a_terminal(
     git_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A requested forge login never blocks a non-interactive run."""
-    monkeypatch.setattr(cli, "forge_cli_available", lambda forge: True)
-    monkeypatch.setattr(cli, "forge_logged_in", lambda forge: False)
+    monkeypatch.setattr("ft.commands.setup.forge_cli_available", lambda forge: True)
+    monkeypatch.setattr("ft.commands.setup.forge_logged_in", lambda forge: False)
     monkeypatch.setattr(
-        cli, "run_forge_login", lambda forge: pytest.fail("should not log in")
+        "ft.commands.setup.run_forge_login",
+        lambda forge: pytest.fail("should not log in"),
     )
 
     result = runner.invoke(app, ["identity", "--login", "github"])
