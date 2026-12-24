@@ -239,7 +239,7 @@ tags = ["ssh", "cloud"]
         "ft.cli._terraform_output_payload", lambda terraform_dir: payload
     )
     monkeypatch.setattr(
-        "ft.cli._host_ssh_command",
+        "ft.ssh.host_ssh_command",
         lambda target: ["ssh", "-i", "key", f"{target.user}@{target.host}"],
     )
 

@@ -18,7 +18,6 @@ from ft.cli import (
     TEST_FLEET_NAME,
     _build_workspace_profile,
     _container_host_ssh_public_key_path,
-    _default_windows_ssh_dir,
     _deploy_rsync_command,
     _effective_install_root,
     _ensure_container_target_running,
@@ -38,7 +37,6 @@ from ft.cli import (
     _upsert_host_targets,
     _validate_workspace_auth_runtime,
     _validate_workspace_profile,
-    _windows_openssh_path,
     _workspace_auth_checks,
     _workspace_layer_command_checks,
     _workspace_persisted_container_path,
@@ -57,7 +55,7 @@ from ft.models import (
 from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
 
-from ft import common
+from ft import common, ssh
 
 runner = CliRunner()
 
@@ -369,7 +367,7 @@ def test_host_ssh_runs_a_remote_command(tmp_path: Path, monkeypatch: object) -> 
     config_path = _write_host_config(tmp_path)
     calls: list[list[str]] = []
     monkeypatch.setattr(
-        "ft.cli._host_ssh_command", lambda target: ["ssh", f"{target.user}@host"]
+        "ft.ssh.host_ssh_command", lambda target: ["ssh", f"{target.user}@host"]
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
     monkeypatch.setattr(
@@ -2237,14 +2235,16 @@ def test_host_ssh_config_windows_exports_material_and_uses_windows_paths(
     assert exported_key.read_text(encoding="utf-8") == "private"
     assert exported_key.with_suffix(".pub").read_text(encoding="utf-8") == "public"
     assert exported_known_hosts.read_text(encoding="utf-8") == "known-host"
-    assert f"IdentityFile {_windows_openssh_path(exported_key)}" in include_text
+    assert f"IdentityFile {ssh.windows_openssh_path(exported_key)}" in include_text
     assert (
-        f"UserKnownHostsFile {_windows_openssh_path(exported_known_hosts)}"
+        f"UserKnownHostsFile {ssh.windows_openssh_path(exported_known_hosts)}"
         in include_text
     )
-    assert ssh_config_text.count(f"Include {_windows_openssh_path(include_path)}") == 1
+    assert (
+        ssh_config_text.count(f"Include {ssh.windows_openssh_path(include_path)}") == 1
+    )
     assert ssh_config_text.startswith(
-        f"Include {_windows_openssh_path(include_path)}\n"
+        f"Include {ssh.windows_openssh_path(include_path)}\n"
     )
 
 
@@ -2254,9 +2254,9 @@ def test_default_windows_ssh_dir_uses_windows_userprofile(
     """Windows SSH dir detection should prefer the Windows USERPROFILE value."""
     monkeypatch.setenv("USERPROFILE", r"C:\Users\actual.windows")
     monkeypatch.setenv("USER", "wsl-user")
-    monkeypatch.setattr("ft.cli._windows_userprofile_from_interop", lambda: None)
+    monkeypatch.setattr("ft.ssh.windows_userprofile_from_interop", lambda: None)
 
-    assert _default_windows_ssh_dir() == Path("/mnt/c/Users/actual.windows/.ssh")
+    assert ssh.default_windows_ssh_dir() == Path("/mnt/c/Users/actual.windows/.ssh")
 
 
 def test_default_windows_ssh_dir_uses_windows_interop(
@@ -2266,11 +2266,11 @@ def test_default_windows_ssh_dir_uses_windows_interop(
     monkeypatch.delenv("USERPROFILE", raising=False)
     monkeypatch.setenv("USER", "wsl-user")
     monkeypatch.setattr(
-        "ft.cli._windows_userprofile_from_interop",
+        "ft.ssh.windows_userprofile_from_interop",
         lambda: r"D:\Users\actual.windows",
     )
 
-    assert _default_windows_ssh_dir() == Path("/mnt/d/Users/actual.windows/.ssh")
+    assert ssh.default_windows_ssh_dir() == Path("/mnt/d/Users/actual.windows/.ssh")
 
 
 def test_default_windows_ssh_dir_does_not_guess_from_wsl_user(
@@ -2279,10 +2279,10 @@ def test_default_windows_ssh_dir_does_not_guess_from_wsl_user(
     """Windows SSH dir detection should not guess from a potentially different WSL user."""
     monkeypatch.delenv("USERPROFILE", raising=False)
     monkeypatch.setenv("USER", "wsl-user")
-    monkeypatch.setattr("ft.cli._windows_userprofile_from_interop", lambda: None)
+    monkeypatch.setattr("ft.ssh.windows_userprofile_from_interop", lambda: None)
 
     with pytest.raises(typer.BadParameter, match="--windows-ssh-dir"):
-        _default_windows_ssh_dir()
+        ssh.default_windows_ssh_dir()
 
 
 def test_default_windows_ssh_dir_handles_interop_exec_errors(
@@ -2310,7 +2310,7 @@ def test_default_windows_ssh_dir_handles_interop_exec_errors(
 
     monkeypatch.setattr("subprocess.run", fake_run)
 
-    assert _default_windows_ssh_dir() == Path("/mnt/c/Users/actual.windows/.ssh")
+    assert ssh.default_windows_ssh_dir() == Path("/mnt/c/Users/actual.windows/.ssh")
 
 
 def test_host_ssh_runs_with_managed_key_and_known_hosts(
@@ -2333,7 +2333,7 @@ def test_host_ssh_runs_with_managed_key_and_known_hosts(
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2401,7 +2401,7 @@ def test_host_ssh_auto_starts_matching_docker_target(
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr(
@@ -2484,7 +2484,7 @@ def test_deploy_rsync_command_excludes_state_and_uses_managed_ssh(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
 
@@ -2529,7 +2529,7 @@ def test_deploy_init_clones_dev_and_shell_config(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2590,7 +2590,7 @@ def test_deploy_init_supports_workspace_parent_override(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2648,7 +2648,7 @@ def test_deploy_sync_mirrors_dev_and_shell_config(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2713,7 +2713,7 @@ def test_deploy_sync_requires_shell_config_checkout_by_default(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2754,7 +2754,7 @@ def test_deploy_exec_runs_from_remote_dev_checkout(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
@@ -2935,7 +2935,7 @@ def test_host_secrets_validate_ssh_prepares_runtime_and_known_hosts(
         lambda target: runtime_calls.append(target.name) is None or True,
     )
     monkeypatch.setattr(
-        "ft.cli._refresh_managed_known_host",
+        "ft.ssh.refresh_managed_known_host",
         lambda target: known_hosts_path,
     )
 
@@ -4769,7 +4769,7 @@ def test_host_doctor_probe_auto_starts_matching_docker_target(
         "ft.cli._up_single_container_target",
         lambda target: up_calls.append(target) is None or True,
     )
-    monkeypatch.setattr("ft.cli._wait_for_target_ssh_service", lambda target: True)
+    monkeypatch.setattr("ft.ssh.wait_for_target_ssh_service", lambda target: True)
     monkeypatch.setattr("ft.common.run_command", fake_run)
 
     result = runner.invoke(

@@ -10,7 +10,6 @@ import re
 import shlex
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -25,7 +24,7 @@ from rich.live import Live
 from rich.markup import escape
 from rich.table import Table
 
-from ft import browser_bridge, common
+from ft import browser_bridge, common, ssh
 from ft.container_runtime import (
     HOMEBREW_PREFIX,
     OPTION_ENV,
@@ -508,7 +507,7 @@ def _container_host_ssh_public_key_path(target: str) -> Path | None:
         common.dev_fortress_state_root()
         / "ssh"
         / host_target_name
-        / f"{_managed_ssh_key_basename()}.pub"
+        / f"{ssh.managed_ssh_key_basename()}.pub"
     )
 
 
@@ -543,11 +542,6 @@ def _dockerfile_for_target(target: str) -> Path:
 def _image_tag_for_target(target: str) -> str:
     """Return the deterministic local image tag for one target."""
     return f"dev-container-fortress:{target}-test"
-
-
-def _managed_ssh_key_basename() -> str:
-    """Return the basename used for Dev Fortress-managed SSH keypairs."""
-    return "dev_fortress_ed25519"
 
 
 def _dev_fortress_completion_root() -> Path:
@@ -2604,225 +2598,6 @@ def _interactive_select_single_host_target(
     )
 
 
-def _host_ssh_private_key_path(target: HostTargetDefinition) -> Path | None:
-    """Return the expected private SSH key path for one host target."""
-    if target.connection != "ssh" or target.auth_method != "ssh_key":
-        return None
-    return (
-        common.dev_fortress_state_root()
-        / "ssh"
-        / target.resolved_ssh_key_name()
-        / _managed_ssh_key_basename()
-    )
-
-
-def _host_ssh_public_key_path(target: HostTargetDefinition) -> Path | None:
-    """Return the expected public SSH key path for one host target."""
-    private_path = _host_ssh_private_key_path(target)
-    if private_path is None:
-        return None
-    return private_path.with_name(f"{private_path.name}.pub")
-
-
-def _default_ssh_config_path() -> Path:
-    """Return the user's OpenSSH config path."""
-    return Path.home() / ".ssh" / "config"
-
-
-def _default_dev_fortress_ssh_include_path() -> Path:
-    """Return the managed Dev Fortress OpenSSH include path."""
-    return Path.home() / ".ssh" / "config.d" / "dev-container-fortress"
-
-
-def _windows_home_from_userprofile(value: str) -> Path | None:
-    """Convert a Windows USERPROFILE value into its WSL-mounted path."""
-    value = value.strip()
-    match = re.fullmatch(r"([A-Za-z]):[\\/](.*)", value)
-    if match is None:
-        return None
-    drive = match.group(1).lower()
-    remainder = match.group(2).replace("\\", "/")
-    return Path("/mnt") / drive / remainder
-
-
-def _windows_userprofile_from_interop() -> str | None:
-    """Return the Windows USERPROFILE through WSL interop when available."""
-    commands = [
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-Command",
-            "[Environment]::GetFolderPath('UserProfile')",
-        ],
-        ["cmd.exe", "/C", "echo %USERPROFILE%"],
-    ]
-    for command in commands:
-        if shutil.which(command[0]) is None:
-            continue
-        try:
-            result = subprocess.run(
-                command, check=False, capture_output=True, text=True
-            )
-        except OSError:
-            continue
-        if result.returncode == 0:
-            output = common.last_non_empty_line(result.stdout)
-            if output:
-                return output
-    return None
-
-
-def _default_windows_ssh_dir() -> Path:
-    """Return the likely Windows-side OpenSSH directory from WSL."""
-    userprofile = os.environ.get("USERPROFILE") or _windows_userprofile_from_interop()
-    if userprofile:
-        converted = _windows_home_from_userprofile(userprofile)
-        if converted is not None:
-            return converted / ".ssh"
-    raise typer.BadParameter(
-        (
-            "could not determine the Windows user profile from WSL; pass "
-            "--windows-ssh-dir /mnt/c/Users/<windows-user>/.ssh"
-        ),
-        param_hint="--windows-ssh-dir",
-    )
-
-
-def _windows_openssh_path(path: Path) -> str:
-    """Return a Windows OpenSSH-friendly path for one WSL-mounted path."""
-    parts = path.resolve().parts
-    if len(parts) >= 4 and parts[0] == "/" and parts[1] == "mnt":
-        drive = parts[2].upper()
-        remainder = "/".join(parts[3:])
-        return f"{drive}:/{remainder}"
-    return path.as_posix()
-
-
-def _render_host_ssh_config(
-    target: HostTargetDefinition,
-    *,
-    host_alias: str | None = None,
-    identity_file: str | None = None,
-    known_hosts_file: str | None = None,
-) -> str:
-    """Render one OpenSSH host config block for a managed host target."""
-    if target.connection != "ssh":
-        raise typer.BadParameter(
-            f"target {target.name!r} does not use ssh transport",
-            param_hint="target",
-        )
-    if target.host is None or target.user is None:
-        raise typer.BadParameter(
-            f"target {target.name!r} is missing ssh host or user",
-            param_hint="target",
-        )
-    private_key_path = _host_ssh_private_key_path(target)
-    if private_key_path is None:
-        raise typer.BadParameter(
-            f"target {target.name!r} does not use a managed ssh key",
-            param_hint="target",
-        )
-    known_hosts_path = _host_known_hosts_path(target)
-    lines = [
-        "# Managed by Dev Fortress. Do not edit manually.",
-        f"Host {host_alias or target.name}",
-        f"  HostName {target.host}",
-        f"  User {target.user}",
-        f"  Port {target.port}",
-        f"  IdentityFile {identity_file or str(private_key_path)}",
-        "  IdentitiesOnly yes",
-    ]
-    if known_hosts_path is not None and _uses_managed_known_hosts(target):
-        lines.extend(
-            [
-                f"  UserKnownHostsFile {known_hosts_file or str(known_hosts_path)}",
-                "  StrictHostKeyChecking yes",
-            ]
-        )
-    return "\n".join(lines) + "\n"
-
-
-def _install_host_ssh_config(
-    target: HostTargetDefinition,
-    *,
-    host_alias: str | None,
-    include_path: Path,
-    identity_file: str | None = None,
-    known_hosts_file: str | None = None,
-) -> Path:
-    """Write the managed OpenSSH config include for one host target."""
-    include_path.parent.mkdir(parents=True, exist_ok=True)
-    include_path.write_text(
-        _render_host_ssh_config(
-            target,
-            host_alias=host_alias,
-            identity_file=identity_file,
-            known_hosts_file=known_hosts_file,
-        ),
-        encoding="utf-8",
-    )
-    return include_path
-
-
-def _ensure_ssh_config_include(
-    *,
-    config_path: Path,
-    include_path: Path,
-    include_target: str | None = None,
-) -> Path:
-    """Ensure the user's SSH config includes the managed Dev Fortress file."""
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    include_line = f"Include {include_target or str(include_path)}\n"
-    if config_path.exists():
-        text = config_path.read_text(encoding="utf-8")
-        existing_lines = {line.strip() for line in text.splitlines()}
-        if include_line.strip() in existing_lines:
-            return config_path
-        separator = "" if not text or text.startswith("\n") else "\n"
-        text = f"{include_line}{separator}{text}"
-    else:
-        text = include_line
-    config_path.write_text(text, encoding="utf-8")
-    return config_path
-
-
-def _export_host_ssh_material_for_windows(
-    target: HostTargetDefinition,
-    *,
-    windows_ssh_dir: Path,
-) -> tuple[Path, Path | None]:
-    """Copy managed SSH material into a Windows-side OpenSSH directory."""
-    private_key_path = _host_ssh_private_key_path(target)
-    if private_key_path is None or not private_key_path.is_file():
-        raise typer.BadParameter(
-            f"missing managed ssh key for {target.name}: {private_key_path}",
-            param_hint="target",
-        )
-    windows_target_dir = windows_ssh_dir / "dev-container-fortress" / target.name
-    windows_target_dir.mkdir(parents=True, exist_ok=True)
-    windows_private_key_path = windows_target_dir / private_key_path.name
-    shutil.copy2(private_key_path, windows_private_key_path)
-    with contextlib.suppress(PermissionError):
-        windows_private_key_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
-
-    public_key_path = _host_ssh_public_key_path(target)
-    if public_key_path is not None and public_key_path.is_file():
-        shutil.copy2(public_key_path, windows_private_key_path.with_suffix(".pub"))
-
-    known_hosts_path = _host_known_hosts_path(target)
-    windows_known_hosts_path = None
-    if known_hosts_path is not None:
-        windows_known_hosts_path = (
-            windows_ssh_dir / "dev-container-fortress" / "known_hosts" / target.name
-        )
-        windows_known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
-        if known_hosts_path.is_file():
-            shutil.copy2(known_hosts_path, windows_known_hosts_path)
-        elif not windows_known_hosts_path.exists():
-            windows_known_hosts_path.write_text("", encoding="utf-8")
-    return windows_private_key_path, windows_known_hosts_path
-
-
 def _seed_host_target_for_name(
     target_name: str,
     seed_config_path: Path,
@@ -2842,8 +2617,8 @@ def _ensure_managed_ssh_public_key_for_name(
 ) -> Path:
     """Ensure the managed SSH public key exists for one future host target name."""
     target = _seed_host_target_for_name(target_name, seed_config_path)
-    _ensure_managed_host_ssh_key(target)
-    public_key_path = _host_ssh_public_key_path(target)
+    ssh.ensure_managed_host_ssh_key(target)
+    public_key_path = ssh.host_ssh_public_key_path(target)
     assert public_key_path is not None
     return public_key_path
 
@@ -2890,111 +2665,6 @@ def _run_disposable_ubuntu_terraform(
     return common.run_streaming_command(command, env=env).returncode
 
 
-def _host_known_hosts_path(target: HostTargetDefinition) -> Path | None:
-    """Return the managed known-hosts path for one SSH host target."""
-    if target.connection != "ssh":
-        return None
-    return common.dev_fortress_state_root() / "known_hosts" / target.name
-
-
-def _uses_managed_known_hosts(target: HostTargetDefinition) -> bool:
-    """Return whether the target should use the Dev Fortress managed known-hosts file."""
-    return target.kind in {"docker", "cloud"}
-
-
-def _refresh_managed_known_host(target: HostTargetDefinition) -> Path | None:
-    """Refresh the managed known-hosts entry for one disposable SSH target."""
-    known_hosts_path = _host_known_hosts_path(target)
-    if known_hosts_path is None:
-        return None
-    if not _uses_managed_known_hosts(target):
-        return known_hosts_path
-    if shutil.which("ssh-keyscan") is None:
-        common.console.print("ssh-keyscan not found in PATH")
-        raise typer.Exit(code=1)
-
-    known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(PermissionError):
-        known_hosts_path.parent.chmod(0o700)
-
-    result = common.run_command(
-        [
-            "ssh-keyscan",
-            "-p",
-            str(target.port),
-            str(target.host),
-        ]
-    )
-    if result.returncode != 0 or not (result.stdout or "").strip():
-        detail = (
-            common.last_non_empty_line(result.stderr or result.stdout)
-            or "ssh-keyscan failed"
-        )
-        common.console.print(detail)
-        raise typer.Exit(code=1)
-
-    known_hosts_path.write_text(result.stdout, encoding="utf-8")
-    return known_hosts_path
-
-
-def _host_ansible_ssh_common_args(target: HostTargetDefinition) -> str | None:
-    """Return extra Ansible SSH args for ephemeral or disposable targets."""
-    known_hosts_path = _host_known_hosts_path(target)
-    if target.connection != "ssh" or known_hosts_path is None:
-        return None
-    if _uses_managed_known_hosts(target):
-        return f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={known_hosts_path}"
-    return None
-
-
-def _host_ssh_command(target: HostTargetDefinition) -> list[str]:
-    """Return the interactive SSH command for one configured SSH host target."""
-    if target.connection != "ssh":
-        raise typer.BadParameter(
-            f"target {target.name!r} does not use ssh transport",
-            param_hint="target",
-        )
-    if shutil.which("ssh") is None:
-        common.console.print("ssh not found in PATH")
-        raise typer.Exit(code=1)
-
-    private_key_path = _host_ssh_private_key_path(target)
-    if target.auth_method == "ssh_key" and (
-        private_key_path is None or not private_key_path.is_file()
-    ):
-        common.console.print(
-            f"missing managed ssh key for {target.name}: {private_key_path}"
-        )
-        common.console.print(
-            "Run `ft host ssh-key <target>` or rerun with a workflow that "
-            "ensures managed keys first."
-        )
-        raise typer.Exit(code=1)
-
-    known_hosts_path = _refresh_managed_known_host(target)
-
-    command = ["ssh", "-p", str(target.port)]
-    if target.auth_method == "ssh_key" and private_key_path is not None:
-        command.extend(["-i", str(private_key_path)])
-    if known_hosts_path is not None and _uses_managed_known_hosts(target):
-        command.extend(
-            [
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                f"UserKnownHostsFile={known_hosts_path}",
-            ]
-        )
-    command.append(f"{target.user}@{target.host}")
-    return command
-
-
-def _host_ssh_base_command(target: HostTargetDefinition) -> list[str]:
-    """Return an SSH command without the remote login argument."""
-    command = _host_ssh_command(target)
-    return command[:-1]
-
-
 def _remote_deploy_path(remote_root: str, checkout_name: str) -> str:
     """Return a remote checkout path under the deploy root."""
     normalized_root = remote_root.rstrip("/")
@@ -3023,7 +2693,7 @@ def _deploy_target_remote(target: HostTargetDefinition) -> str:
 
 def _deploy_ssh_transport(target: HostTargetDefinition) -> str:
     """Return the SSH transport string passed to rsync."""
-    return shlex.join(_host_ssh_base_command(target))
+    return shlex.join(ssh.host_ssh_base_command(target))
 
 
 def _deploy_rsync_command(
@@ -3066,7 +2736,7 @@ def _run_deploy_remote_command(
 ) -> int:
     """Run one remote shell command through the target's managed SSH transport."""
     command = [
-        *_host_ssh_base_command(target),
+        *ssh.host_ssh_base_command(target),
         _deploy_target_remote(target),
         shell_command,
     ]
@@ -3315,7 +2985,7 @@ def _ssh_single_host_target(
     if not _ensure_host_target_runtime_ready(target):
         common.console.print(f"failed to prepare runtime for {target.name} before SSH")
         return 1
-    command = _host_ssh_command(target)
+    command = ssh.host_ssh_command(target)
     if remote_command:
         command.append(shlex.join(remote_command))
     return common.run_streaming_command(command).returncode
@@ -3330,35 +3000,7 @@ def _ensure_host_target_runtime_ready(target: HostTargetDefinition) -> bool:
         return True
     if not _ensure_container_target_running(container_target):
         return False
-    return _wait_for_target_ssh_service(target)
-
-
-def _wait_for_target_ssh_service(
-    target: HostTargetDefinition,
-    *,
-    attempts: int = 10,
-    delay_seconds: float = 1.0,
-) -> bool:
-    """Wait for one SSH target to start accepting keyscan connections."""
-    if shutil.which("ssh-keyscan") is None:
-        return True
-
-    for attempt in range(attempts):
-        result = common.run_command(
-            [
-                "ssh-keyscan",
-                "-T",
-                "2",
-                "-p",
-                str(target.port),
-                str(target.host),
-            ]
-        )
-        if result.returncode == 0 and (result.stdout or "").strip():
-            return True
-        if attempt < attempts - 1:
-            time.sleep(delay_seconds)
-    return False
+    return ssh.wait_for_target_ssh_service(target)
 
 
 def _host_playbook_path() -> Path:
@@ -3369,90 +3011,6 @@ def _host_playbook_path() -> Path:
 def _ansible_config_path() -> Path:
     """Return the repo-local Ansible configuration path."""
     return common.repo_root() / "ansible" / "ansible.cfg"
-
-
-def _ensure_managed_host_ssh_key(target: HostTargetDefinition) -> tuple[bool, Path]:
-    """Ensure the expected managed SSH key exists for one SSH host target."""
-    key_path = _host_ssh_private_key_path(target)
-    if key_path is None:
-        raise typer.BadParameter(
-            f"target {target.name!r} does not use a managed ssh key",
-            param_hint="target",
-        )
-    if key_path.exists():
-        return False, key_path
-
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(PermissionError):
-        key_path.parent.chmod(0o700)
-
-    result = common.run_command(
-        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)]
-    )
-    if result.returncode != 0:
-        detail = (
-            common.last_non_empty_line(result.stderr or result.stdout)
-            or "ssh-keygen failed"
-        )
-        common.console.print(detail)
-        raise typer.Exit(code=1)
-    return True, key_path
-
-
-def _enroll_managed_host_ssh_key(target: HostTargetDefinition) -> Path:
-    """Enroll one managed public key into the target authorized_keys file."""
-    private_key_path = _host_ssh_private_key_path(target)
-    public_key_path = _host_ssh_public_key_path(target)
-    if private_key_path is None or public_key_path is None:
-        raise typer.BadParameter(
-            f"target {target.name!r} does not use a managed ssh key",
-            param_hint="target",
-        )
-    if shutil.which("ssh") is None:
-        common.console.print("ssh not found in PATH")
-        raise typer.Exit(code=1)
-
-    _ensure_managed_host_ssh_key(target)
-    known_hosts_path = _refresh_managed_known_host(target)
-    public_key_text = public_key_path.read_text(encoding="utf-8").strip()
-    remote_command = (
-        "umask 077 && mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && "
-        "chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && "
-        "IFS= read -r key_line && "
-        '(grep -qxF "$key_line" ~/.ssh/authorized_keys || '
-        "printf '%s\\n' \"$key_line\" >> ~/.ssh/authorized_keys)"
-    )
-    command = [
-        "ssh",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=5",
-        "-i",
-        str(private_key_path),
-        "-p",
-        str(target.port),
-        f"{target.user}@{target.host}",
-        "sh",
-        "-lc",
-        remote_command,
-    ]
-    if known_hosts_path is not None:
-        command[5:5] = [
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            f"UserKnownHostsFile={known_hosts_path}",
-        ]
-    result = common.run_command_with_input(command, f"{public_key_text}\n")
-    if result.returncode != 0:
-        detail = (
-            common.last_non_empty_line(result.stderr or result.stdout)
-            or "ssh public key enrollment failed"
-        )
-        common.console.print(detail)
-        raise typer.Exit(code=1)
-    return public_key_path
 
 
 def _host_option_vars(option_names: tuple[str, ...]) -> dict[str, bool | str]:
@@ -3549,11 +3107,11 @@ def _bootstrap_host_targets_with_result(
         return {"returncode": 1, "target_recaps": {}}
 
     for target in targets:
-        key_path = _host_ssh_private_key_path(target)
+        key_path = ssh.host_ssh_private_key_path(target)
         if key_path is None:
             continue
         if ensure_ssh_keys:
-            created, ensured_path = _ensure_managed_host_ssh_key(target)
+            created, ensured_path = ssh.ensure_managed_host_ssh_key(target)
             if created:
                 common.console.print(f"generated ssh key: {ensured_path}")
             continue
@@ -3618,10 +3176,10 @@ def _bootstrap_host_targets_with_result(
 
 def _probe_ssh_target(target: HostTargetDefinition) -> tuple[bool, str]:
     """Attempt a small non-interactive SSH probe for one configured target."""
-    key_path = _host_ssh_private_key_path(target)
+    key_path = ssh.host_ssh_private_key_path(target)
     if key_path is None:
         return False, "target does not use a managed ssh key"
-    known_hosts_path = _refresh_managed_known_host(target)
+    known_hosts_path = ssh.refresh_managed_known_host(target)
     command = [
         "ssh",
         "-o",
@@ -3660,7 +3218,7 @@ def _host_zsh_text(
     if target.connection == "local":
         result = common.run_command(["zsh", "-ilc", shell_command])
     else:
-        key_path = _host_ssh_private_key_path(target)
+        key_path = ssh.host_ssh_private_key_path(target)
         if key_path is None or not key_path.is_file():
             return False, f"missing managed ssh key for {target.name}: {key_path}"
         if shutil.which("ssh") is None:
@@ -3707,7 +3265,7 @@ def _validate_host_secrets_target(target: HostTargetDefinition) -> dict[str, obj
                 detail="failed to prepare target runtime before secrets validation",
             )
             return {"target": target.name, "success": False, "checks": checks}
-        key_path = _host_ssh_private_key_path(target)
+        key_path = ssh.host_ssh_private_key_path(target)
         if key_path is None or not key_path.is_file():
             add_result(
                 stat="FAIL",
@@ -3716,7 +3274,7 @@ def _validate_host_secrets_target(target: HostTargetDefinition) -> dict[str, obj
             )
             return {"target": target.name, "success": False, "checks": checks}
         try:
-            known_hosts_path = _refresh_managed_known_host(target)
+            known_hosts_path = ssh.refresh_managed_known_host(target)
         except typer.Exit:
             add_result(
                 stat="FAIL",
@@ -3824,7 +3382,7 @@ def _build_host_doctor_report(
             )
             continue
 
-        key_path = _host_ssh_private_key_path(target)
+        key_path = ssh.host_ssh_private_key_path(target)
         key_present = key_path is not None and key_path.exists()
         target_checks.append(
             {
@@ -4038,13 +3596,13 @@ def _host_target_record(target: HostTargetDefinition) -> dict[str, object]:
         record["port"] = target.port
     if target.ansible_python_interpreter is not None:
         record["ansible_python_interpreter"] = target.ansible_python_interpreter
-    private_path = _host_ssh_private_key_path(target)
-    public_path = _host_ssh_public_key_path(target)
+    private_path = ssh.host_ssh_private_key_path(target)
+    public_path = ssh.host_ssh_public_key_path(target)
     if private_path is not None:
         record["ssh_private_key"] = str(private_path)
     if public_path is not None:
         record["ssh_public_key"] = str(public_path)
-    known_hosts_path = _host_known_hosts_path(target)
+    known_hosts_path = ssh.host_known_hosts_path(target)
     if known_hosts_path is not None:
         record["known_hosts"] = str(known_hosts_path)
     return record
@@ -4138,10 +3696,10 @@ def _build_host_inventory(
                     "ansible_user": target.user,
                 }
             )
-            private_path = _host_ssh_private_key_path(target)
+            private_path = ssh.host_ssh_private_key_path(target)
             if private_path is not None:
                 host_record["ansible_ssh_private_key_file"] = str(private_path)
-            ssh_common_args = _host_ansible_ssh_common_args(target)
+            ssh_common_args = ssh.host_ansible_ssh_common_args(target)
             if ssh_common_args is not None:
                 host_record["ansible_ssh_common_args"] = ssh_common_args
         hosts[target.name] = host_record
@@ -7333,7 +6891,7 @@ def _fleet_host_checks(
             raise typer.Exit(code=1)
         kind = check_kind(str(facts["os"]))
         if kind == "one-liner":
-            ssh_command = _host_ssh_command(targets[name])
+            ssh_command = ssh.host_ssh_command(targets[name])
             # Fail fast instead of prompting, and keep long quiet installs alive.
             ssh_command[-1:-1] = [
                 "-o",
@@ -8250,9 +7808,9 @@ def host_ssh_key_path(
         target, manifest, command_name="ssh-key-path"
     )
     output_path = (
-        _host_ssh_public_key_path(resolved_target)
+        ssh.host_ssh_public_key_path(resolved_target)
         if public
-        else _host_ssh_private_key_path(resolved_target)
+        else ssh.host_ssh_private_key_path(resolved_target)
     )
     if output_path is None:
         raise typer.BadParameter(
@@ -8359,12 +7917,12 @@ def host_ssh_config(
     resolved_target = _resolve_single_host_target(
         target, manifest, command_name="ssh-config"
     )
-    effective_include_path = include_path or _default_dev_fortress_ssh_include_path()
-    effective_ssh_config_path = ssh_config_path or _default_ssh_config_path()
+    effective_include_path = include_path or ssh.default_dev_fortress_ssh_include_path()
+    effective_ssh_config_path = ssh_config_path or ssh.default_ssh_config_path()
     identity_file = None
     known_hosts_file = None
     if windows:
-        effective_windows_ssh_dir = windows_ssh_dir or _default_windows_ssh_dir()
+        effective_windows_ssh_dir = windows_ssh_dir or ssh.default_windows_ssh_dir()
         effective_include_path = (
             include_path
             or effective_windows_ssh_dir / "config.d" / "dev-container-fortress"
@@ -8373,17 +7931,17 @@ def host_ssh_config(
             ssh_config_path or effective_windows_ssh_dir / "config"
         )
         windows_private_key_path, windows_known_hosts_path = (
-            _export_host_ssh_material_for_windows(
+            ssh.export_host_ssh_material_for_windows(
                 resolved_target,
                 windows_ssh_dir=effective_windows_ssh_dir,
             )
         )
-        identity_file = _windows_openssh_path(windows_private_key_path)
+        identity_file = ssh.windows_openssh_path(windows_private_key_path)
         if windows_known_hosts_path is not None:
-            known_hosts_file = _windows_openssh_path(windows_known_hosts_path)
+            known_hosts_file = ssh.windows_openssh_path(windows_known_hosts_path)
 
     if install:
-        written_path = _install_host_ssh_config(
+        written_path = ssh.install_host_ssh_config(
             resolved_target,
             host_alias=host_alias,
             include_path=effective_include_path,
@@ -8393,7 +7951,7 @@ def host_ssh_config(
         common.console.print(f"wrote ssh config include: {written_path}")
     else:
         typer.echo(
-            _render_host_ssh_config(
+            ssh.render_host_ssh_config(
                 resolved_target,
                 host_alias=host_alias,
                 identity_file=identity_file,
@@ -8401,11 +7959,11 @@ def host_ssh_config(
             )
         )
     if ensure_include:
-        _ensure_ssh_config_include(
+        ssh.ensure_ssh_config_include(
             config_path=effective_ssh_config_path,
             include_path=effective_include_path,
             include_target=(
-                _windows_openssh_path(effective_include_path) if windows else None
+                ssh.windows_openssh_path(effective_include_path) if windows else None
             ),
         )
         common.console.print(f"ensured ssh config include: {effective_ssh_config_path}")
@@ -8438,7 +7996,7 @@ def host_ssh_key(
     resolved_target = _resolve_single_host_target(
         target, manifest, command_name="ssh-key"
     )
-    created, key_path = _ensure_managed_host_ssh_key(resolved_target)
+    created, key_path = ssh.ensure_managed_host_ssh_key(resolved_target)
     if created:
         common.console.print(f"generated ssh key: {key_path}")
     else:
@@ -8474,7 +8032,7 @@ def host_ssh_key_enroll(
         manifest,
         command_name="ssh-key-enroll",
     )
-    public_key_path = _enroll_managed_host_ssh_key(resolved_target)
+    public_key_path = ssh.enroll_managed_host_ssh_key(resolved_target)
     common.console.print(
         f"enrolled public key for {resolved_target.name}: {public_key_path}"
     )
