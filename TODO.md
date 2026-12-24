@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 62 tasks · 21 done · 0 doing · 17 blocked
+> 62 tasks · 22 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -72,7 +72,7 @@
 
 - [ ] T-0031 Operator: re-scope M9 against what M4a and M7b already delivered, then add tasks — blocked: Operator decision: record the choice with tp note, then close or unblock.
 
-## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (2/11)
+## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (3/11)
 
 - [ ] T-0032 Bump .python-version to 3.15 once an ansible-core release supports it — blocked: Waiting on an ansible-core release that supports Python 3.15 (2.21.5 crashes: dataclasses has no _is_type).
 - [ ] T-0033 Find what wipes WSLInterop when a sibling WSL2 distro shuts down, and consider a self-heal timer — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
@@ -80,7 +80,7 @@
 - [x] T-0035 Turn off build-record artifacts in CI — done 2026-12-24
 - [ ] T-0036 Documentation site at v0.1.0: Zensical over docs/, published to GitHub Pages from CI — blocked: Scheduled with the v0.1.0 release; operator unblocks when the release starts.
 - [ ] T-0037 Revise the superseded release plan (docs/project/initial-release-and-ghcr-images.md) for v0.1.0 — blocked: Operator decision: record the choice with tp note, then close or unblock.
-- [ ] T-0038 Carry-over M5c: build the images for arm64 as well as amd64
+- [x] T-0038 Carry-over M5c: build the images for arm64 as well as amd64 — done 2026-12-24
 - [ ] T-0039 Operator carry-over M5c: use devcontainer CLI terminal mode for a real change and push it — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [ ] T-0040 Operator carry-over M5c: replace a container after an ad hoc `brew install` and confirm it behaves as documented — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [ ] T-0041 Operator carry-over M5c-7: archive tboss-workspace with a pointer and close the M5a note about its persisted state — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.

@@ -174,12 +174,12 @@ no help text.
    `terraform fmt -check` plus `terraform validate` for every stack under `infra/`
 2. `Installer on stock Ubuntu`: runs `install.sh --mode cli` in a plain
    `ubuntu:26.04` container
-3. `Build and smoke test`: builds each image in the matrix and runs its
-   in-image smoke checks
+3. `Build and smoke test`: builds each image in the matrix on amd64 and arm64
+   runners and runs its in-image smoke checks. Arch is amd64 only
 
 The last two start once the first passes.
 
-Only pushes to `main` and `v*` tags publish images to GHCR. Feature branches
+Only pushes to `main` and `v*` tags publish images to GHCR, for amd64 only. Feature branches
 build and test without publishing. Pull requests from forks trigger the same
 checks; same-repository pull requests reuse their branch push run.
 
