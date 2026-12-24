@@ -2,8 +2,8 @@
 
 ## Status
 
-- [ ] Milestone complete
-- [x] Next candidate milestone
+- [x] Milestone complete
+- [ ] Next candidate milestone
 
 ## Objective
 
@@ -13,10 +13,10 @@ workflows across both persistent and ephemeral environments.
 ## Exit Criteria
 
 - [x] GPG setup and key-management workflow is documented for local use
-- [ ] Backup, restore, transfer, and offline key-handling guidance exists
+- [x] Backup, restore, transfer, and offline key-handling guidance exists
 - [x] `pass` or `gopass` setup is documented and integrated with the chosen GPG workflow
-- [ ] `op` CLI integration expectations are documented and wired where appropriate
-- [ ] Secure backup and restore guidance exists for secret material across multiple environments
+- [x] `op` CLI integration expectations are documented and wired where appropriate
+- [x] Secure backup and restore guidance exists for secret material across multiple environments
 - [x] The secrets workflow includes an explicit restore story for fresh or disposable environments
 - [x] The supported secrets-management baseline is explicit in operator docs
 

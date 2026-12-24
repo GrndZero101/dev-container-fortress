@@ -516,7 +516,7 @@ Details:
 
 ### `M6a` Python Maintainability Refactor
 
-Status: `next`
+Status: `done` (implemented 2026-12-24, not merged yet)
 
 Objective:
 Refactor the growing Python implementation behind `ft` into smaller,
@@ -581,7 +581,7 @@ Details:
 
 ### `M7a` Secrets Management
 
-Status: `next`
+Status: `done` (implemented 2026-12-24, not merged yet)
 
 Objective:
 Establish a secrets-management baseline suitable for daily-driver operator
@@ -595,9 +595,10 @@ Current first-pass decision:
   host targets prefer Homebrew where supported
 - mount GPG and password-store state at runtime rather than baking secrets into
   Docker images
-- treat `rustic` as the likely general backup/restore primitive, with secrets
+- treat `rustic` as the general backup/restore primitive, with secrets
   as the first high-value profile
-- leave `gopass`, `op`, and concrete `rustic` automation as follow-up work
+- support `op` beside `pass`, and back up with documented `rustic` commands
+- leave `gopass` and an `ft backup` command as follow-up work
 
 Exit criteria:
 

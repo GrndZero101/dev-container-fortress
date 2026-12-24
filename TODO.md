@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 63 tasks · 30 done · 0 doing · 17 blocked
+> 63 tasks · 30 done · 2 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -34,7 +34,7 @@
 - [x] T-0017 Migrate remaining justfile helper behavior into ft — done 2026-12-24
 - [ ] T-0018 Operator: review ft command help text and target semantics — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 
-## M-0005 M6a: Python maintainability refactor (8/8)
+## M-0005 M6a: Python maintainability refactor (8/8) — doing
 
 - [x] T-0019 Slice M6a into tasks (module boundaries, port order, template adoption) — done 2026-12-24
 - [x] T-0045 M6a-1: Move shared process, path, and output helpers out of cli.py — done 2026-12-24
@@ -51,7 +51,7 @@
 - [ ] T-0021 Add a milestone-level verification recipe or command — waiting on T-0020
 - [ ] T-0022 Unify just recipes around the intended ft paths — waiting on T-0020
 
-## M-0007 M7a: Secrets management (3/3)
+## M-0007 M7a: Secrets management (3/3) — doing
 
 - [x] T-0023 M7a-3: Define the op CLI integration contract — done 2026-12-24
 - [x] T-0024 M7a-4: Document recovery and hardware-token considerations — done 2026-12-24

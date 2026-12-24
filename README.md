@@ -71,7 +71,7 @@ To work on Dev Fortress itself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 | [Containers](docs/guides/container-usage.md) | Building, running, and validating the images |
 | [Workstations and remote hosts](docs/guides/workstation-usage.md) | Host targets and bootstrap over SSH |
 | [EC2 development host](docs/guides/ec2-development-loop.md) | A disposable cloud development host |
-| [Secrets](docs/guides/secrets-management.md) | GPG and `pass` in workspace profiles |
+| [Secrets](docs/guides/secrets-management.md) | GPG and `pass`, the 1Password CLI, encrypted backup and restore, and recovery |
 
 ### Reference
 
