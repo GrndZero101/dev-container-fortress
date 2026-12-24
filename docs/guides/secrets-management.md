@@ -326,6 +326,7 @@ stage="$(mktemp -d)"
 rustic restore latest:/secrets "$stage"
 gpg --import-options restore --import "$stage/secret-keys.gpg"
 gpg --import-ownertrust "$stage/ownertrust.txt"
+gpgconf --kill gpg-agent
 store="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
 [ -e "$store" ] && echo "already exists: $store" || cp -Rp "$stage/password-store" "$store"
 rm -rf "$stage"
@@ -353,6 +354,7 @@ Then, inside the workspace:
 ```zsh
 gpg --import-options restore --import ~/.local/state/restore/secret-keys.gpg
 gpg --import-ownertrust ~/.local/state/restore/ownertrust.txt
+gpgconf --kill gpg-agent
 cp -Rp ~/.local/state/restore/password-store/. ~/.password-store/
 rm -rf ~/.local/state/restore
 ```
@@ -369,8 +371,18 @@ pass show <known-entry>
 ```
 
 The key in `.gpg-id` must be in the list, and `pass show` must print the entry.
-A backup you have never restored is a guess: run this once in `ubuntu-secrets`
-before you rely on it.
+A backup you have never restored is a guess. Restore each new backup once into
+`ubuntu-secrets`, and keep more than one snapshot.
+
+If `pass show` says `Bad passphrase` although the passphrase is right:
+
+1. Run `gpgconf --kill gpg-agent` and try again. An agent that was running
+   during the import can keep failing until it restarts.
+2. If it still fails, restore another snapshot, or restore this one on a host
+   with GnuPG 2.5. In our tests, one of about 170 exports made by GnuPG 2.5
+   (Homebrew) could not be used by GnuPG 2.4 (the Ubuntu images), although the
+   import reported success. The key itself was fine, and each backup exports it
+   afresh.
 
 See [Backup and Restore](../design/backup-restore.md) for the wider design.
 
