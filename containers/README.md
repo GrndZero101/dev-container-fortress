@@ -38,6 +38,7 @@ The Ubuntu, Alpine, and Arch Dockerfiles now use a shared split bootstrap strate
 - install Alpine's split `zsh-vcs` package so native zsh prompt fallback can still use `vcs_info`
 - on Ubuntu and Arch, write the tool-pool Homebrew floor to `brew-floor.txt` and, for warm builds (`HOMEBREW_FLOOR=warm`, the default), install it into the `vscode`-owned prefix at `/home/linuxbrew/.linuxbrew`; `ft-brew-floor` tops it up at every start
 - ship `ft-ensure-claude-code`, which installs Claude Code at container start when the `claude-code` option is selected; Alpine also carries `libgcc` and `libstdc++` and sets `USE_BUILTIN_RIPGREP=0`, which the musl build needs
+- on Ubuntu, ship `ft-claude-policy` and the policy in `common/claude-policy/`: Claude Code with permission prompts bypassed behind a deny-list hook. It is off until a workbench turns it on, so `ft workspace` keeps the prompts
 - on Alpine, restore user-local bin discovery through `/etc/profile.d` because login shells source `/etc/profile`, which otherwise resets `PATH` to system directories only
 - on Arch, point pacman at one [Arch Linux Archive](https://archive.archlinux.org/) snapshot through the `ARCH_ARCHIVE_DATE` build arg so the rolling release still yields a reproducible package set
 

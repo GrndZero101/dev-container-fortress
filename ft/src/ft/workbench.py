@@ -89,6 +89,10 @@ OP_INSTALL_COMMAND = (
     "HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask 1password-cli; }"
 )
 DEFAULT_AWS_PROFILE = "nonprod"
+# In-image helper that turns on the Claude Code policy: permission prompts
+# bypassed, behind a deny-list hook. Only workbenches run it, because
+# ``ft workspace`` shares the image and keeps the prompts.
+CLAUDE_POLICY_COMMAND = "ft-claude-policy"
 # A production word on its own, but not behind a negation such as ``non-prod``.
 PRODUCTION_PROFILE_PATTERN = re.compile(
     r"(?<![a-z])(?<!non[-_.])(?<!not[-_.])(prod|prd|production|live)(?![a-z])",
@@ -688,6 +692,8 @@ def render_workbench(
         if step.applies(homebrew=target.homebrew)
         and (step.option is None or step.option in options)
     ]
+    if "claude-code" in options:
+        steps.append(CLAUDE_POLICY_COMMAND)
     if definition.op_service_account:
         steps.append(OP_INSTALL_COMMAND)
     if steps:

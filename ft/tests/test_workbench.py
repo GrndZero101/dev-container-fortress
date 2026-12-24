@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 from ft.cli import _load_workspace_profile_manifest, app
-from ft.devcontainer import browser_bridge_settings
+from ft.container_runtime import START_STEPS
+from ft.devcontainer import browser_bridge_settings, render_all
 from ft.workbench import (
+    CLAUDE_POLICY_COMMAND,
     OP_INSTALL_COMMAND,
     SSH_AGENT_CONTAINER_SOCKET,
     WorkbenchDefinition,
@@ -121,7 +123,9 @@ def test_render_uses_profile_mounts_and_selected_options(tmp_path: Path) -> None
     selected = definition.model_copy(update={"options": ["claude-code"]})
     content = _render(selected, tmp_path / "wb.toml")
     assert content["containerEnv"]["CLAUDE_CONFIG_DIR"] == "/home/vscode/.claude"
-    assert content["postStartCommand"] == "ft-brew-floor && ft-ensure-claude-code"
+    assert content["postStartCommand"] == (
+        "ft-brew-floor && ft-ensure-claude-code && ft-claude-policy"
+    )
 
 
 def test_render_wires_the_browser_bridge_within_the_guardrails(
@@ -564,3 +568,10 @@ def test_aws_profile_refuses_a_production_default(profile: str, allowed: bool) -
         return
     with pytest.raises(ValueError, match="aws_profile"):
         WorkbenchDefinition(name="wb", aws_profile=profile)
+
+
+def test_deny_list_policy_is_for_workbenches_only() -> None:
+    """`ft workspace` and the repo devcontainers keep permission prompts."""
+    assert CLAUDE_POLICY_COMMAND not in [step.command for step in START_STEPS]
+    for text in render_all(REPO_ROOT).values():
+        assert CLAUDE_POLICY_COMMAND not in text

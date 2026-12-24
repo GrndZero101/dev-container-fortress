@@ -93,5 +93,5 @@
       ]
     }
   },
-  "postStartCommand": "ft-brew-floor && ft-ensure-claude-code"
+  "postStartCommand": "ft-brew-floor && ft-ensure-claude-code && ft-claude-policy"
 }

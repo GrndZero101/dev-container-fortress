@@ -1,0 +1,125 @@
+{
+  "rules": [
+    {
+      "name": "force-push-default-branch",
+      "pattern": "^git push(?=.* (--force\\S*|--mirror|-[a-zA-Z]*f[a-zA-Z]*|\\+\\S+)( |$)).*[ :+/](main|master)( |$)",
+      "reason": "force-pushing a default branch rewrites shared history",
+      "blocked": [
+        "git push --force origin main",
+        "git push -f origin HEAD:main",
+        "git push origin +master",
+        "git push --force-with-lease origin main",
+        "git push origin main --force",
+        "git -C repos/one push -f origin main",
+        "cd repos/one && git push -uf origin main",
+        "sudo GIT_TRACE=1 git push --force origin refs/heads/main",
+        "bash -lc 'git push --force origin main'"
+      ],
+      "allowed": [
+        "git push origin main",
+        "git push --force-with-lease origin feat/main-menu",
+        "git commit -m 'never git push --force origin main'",
+        "echo \"git push --force origin main\""
+      ]
+    },
+    {
+      "name": "force-push-unnamed-branch",
+      "pattern": "^git push(?=.* (--force\\S*|--mirror|-[a-zA-Z]*f[a-zA-Z]*)( |$))",
+      "unless": "^git push( -\\S+)* [^-\\s]\\S*( -\\S+)* (?!HEAD( |$))[^-\\s]\\S*",
+      "reason": "a force push must name its branch, as in: git push --force-with-lease origin feat/x",
+      "blocked": [
+        "git push --force",
+        "git push -f origin",
+        "git push --force-with-lease origin HEAD",
+        "git push --mirror origin"
+      ],
+      "allowed": [
+        "git push",
+        "git push -f origin feat/x",
+        "git push origin --force feat/x",
+        "git push --follow-tags origin feat/x"
+      ]
+    },
+    {
+      "name": "delete-remote-ref",
+      "pattern": "^git push.* (--delete|--prune|-[a-zA-Z]*d[a-zA-Z]*|:\\S+)( |$)",
+      "reason": "deleting remote branches or tags is the operator's to do",
+      "blocked": [
+        "git push origin --delete feat/x",
+        "git push -d origin v1.0.0",
+        "git push origin :feat/x",
+        "git push --prune origin"
+      ],
+      "allowed": [
+        "git push origin feat/x:feat/x",
+        "git branch -d feat/x",
+        "git push --dry-run origin feat/x"
+      ]
+    },
+    {
+      "name": "delete-forge-resource",
+      "pattern": "^(gh|glab) ((repo|release) delete|api .*(-X ?|--method[ =])DELETE)( |$)",
+      "reason": "deleting forge repositories, releases, or API resources is the operator's to do",
+      "blocked": [
+        "gh repo delete owner/one --yes",
+        "gh release delete v1.0.0",
+        "gh api -X DELETE repos/owner/one/git/refs/heads/x",
+        "gh api repos/owner/one --method=DELETE",
+        "glab repo delete group/one"
+      ],
+      "allowed": [
+        "gh repo view owner/one",
+        "gh api repos/owner/one"
+      ]
+    },
+    {
+      "name": "terraform-destroy",
+      "pattern": "^(terraform|tofu) (.* )?(destroy|apply .*--?destroy)( |$)",
+      "unless": "-chdir=\\S*infra/aws-test-fleet/?( |$)",
+      "unless_cwd": "/infra/aws-test-fleet$",
+      "reason": "terraform destroy is allowed only in the disposable infra/aws-test-fleet stack",
+      "blocked": [
+        "terraform destroy",
+        "terraform -chdir=infra/prod destroy -auto-approve",
+        "tofu apply -auto-approve -destroy",
+        "cd infra/aws-disposable-ubuntu && terraform destroy"
+      ],
+      "allowed": [
+        "terraform plan",
+        "terraform plan -destroy",
+        "terraform -chdir=infra/aws-test-fleet destroy",
+        "cd infra/aws-test-fleet && terraform destroy -auto-approve"
+      ]
+    },
+    {
+      "name": "aws-bulk-delete",
+      "pattern": "^aws .*(terminate-instances|s3 rb .*--force|s3 rm .*--recursive|s3 sync .*--delete|delete-(stack|bucket|table|db-instance|db-cluster|file-system|volume|snapshot|user|role|hosted-zone|secret|cluster|repository))( |$)",
+      "reason": "bulk cloud deletes and terminations are the operator's to do",
+      "blocked": [
+        "aws ec2 terminate-instances --instance-ids i-1 i-2",
+        "aws --profile dev s3 rb s3://bucket --force",
+        "aws s3 rm s3://bucket/ --recursive",
+        "aws cloudformation delete-stack --stack-name x",
+        "aws ec2 describe-instances | xargs aws ec2 terminate-instances --instance-ids"
+      ],
+      "allowed": [
+        "aws ec2 describe-instances",
+        "aws s3 rm s3://bucket/one-key"
+      ]
+    },
+    {
+      "name": "cloud-bulk-delete",
+      "pattern": "^((az|gcloud) .*(group|projects|vm|instances|clusters|account) delete|aws-nuke|cloud-nuke)( |$)",
+      "reason": "bulk cloud deletes and terminations are the operator's to do",
+      "blocked": [
+        "az group delete --name rg --yes",
+        "gcloud projects delete x",
+        "gcloud compute instances delete vm-1",
+        "aws-nuke run --config c.yml"
+      ],
+      "allowed": [
+        "az group list"
+      ]
+    }
+  ]
+}

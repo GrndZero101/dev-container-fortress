@@ -229,6 +229,28 @@ stop with "profile could not be found" rather than fall back to another
 account. Reaching production takes a deliberate `--profile` or `export`. This
 prevents accidents only: it does not limit what the mounted credentials can do.
 
+## Claude Code in a Workbench
+
+With `claude-code` in `options`, `claude` starts with permission prompts
+bypassed. `ft workspace` and the repository's own devcontainers keep the
+prompts. The setting is a managed-settings file that each start puts in
+`/etc/claude-code/managed-settings.d/`, so a cloned repo cannot change it.
+
+A hook checks each shell command first and blocks a short list of costly
+mistakes: force-pushing `main` or `master`, or without naming a branch;
+deleting remote branches, tags, repositories, or releases; `terraform destroy`
+outside `infra/aws-test-fleet`; and bulk cloud deletes. Claude is told why, and
+you can run the command yourself. The rules, each with examples, are in
+[`deny-list.json`](../../containers/common/claude-policy/deny-list.json).
+
+> [!WARNING]
+> The deny list is a speed bump, not a security boundary. A script file or an
+> unusual spelling gets past it. Protect default branches on the forge too.
+
+To get the prompts back for one session, run `claude --permission-mode manual`.
+The policy ships in the image: if a start fails with `ft-claude-policy: command
+not found`, pull the newer image and rebuild the container.
+
 ## Building the Image Locally
 
 Set `local_build` to work on the Dev Fortress image itself, for example to try
