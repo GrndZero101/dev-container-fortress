@@ -57,8 +57,11 @@
       {{
         dev_container_fortress_neovim_kickstart_manage
         | default(
-            ansible_facts['os_family'] == 'Debian'
-            and ansible_facts['distribution'] == 'Ubuntu'
+            ansible_facts['os_family'] == 'Darwin'
+            or (
+              ansible_facts['os_family'] == 'Debian'
+              and ansible_facts['distribution'] == 'Ubuntu'
+            )
           )
       }}
     dev_container_fortress_neovim_kickstart_repo_effective: >-
@@ -166,6 +169,37 @@
             and dev_fortress_target_kind in ['workstation', 'cloud']
           )
       }}
+    # macOS runs containers in a VM, so it has its own role and settings.
+    dev_container_fortress_docker_macos_manage_effective: >-
+      {{
+        dev_container_fortress_docker_manage
+        | default(
+            ansible_facts['os_family'] == 'Darwin'
+            and dev_fortress_target_kind == 'workstation'
+          )
+      }}
+    dev_container_fortress_docker_macos_apps_effective: >-
+      {{
+        dev_container_fortress_docker_macos_apps
+        | default(['/Applications/Docker.app', '/Applications/OrbStack.app'])
+      }}
+    dev_container_fortress_docker_macos_packages:
+      - colima
+      - docker
+      - docker-buildx
+      - docker-compose
+    # Colima's own default, 2 CPUs and 2 GiB, is too small for a workbench.
+    # Take half the machine, up to 8 GiB.
+    dev_container_fortress_docker_macos_cpus_effective: >-
+      {{
+        dev_container_fortress_docker_macos_cpus
+        | default([2, (ansible_facts['processor_vcpus'] | default(4) | int) // 2] | max)
+      }}
+    dev_container_fortress_docker_macos_memory_effective: >-
+      {{
+        dev_container_fortress_docker_macos_memory
+        | default([2, [8, (ansible_facts['memtotal_mb'] | default(8192) | int) // 2048] | min] | max)
+      }}
     dev_container_fortress_docker_apt_prerequisite_packages:
       - ca-certificates
       - curl
@@ -238,12 +272,22 @@
       {{
         dev_container_fortress_homebrew_manage
         | default(
-            ansible_facts['os_family'] == 'Debian'
-            and ansible_facts['distribution'] == 'Ubuntu'
+            ansible_facts['os_family'] == 'Darwin'
+            or (
+              ansible_facts['os_family'] == 'Debian'
+              and ansible_facts['distribution'] == 'Ubuntu'
+            )
           )
       }}
     dev_container_fortress_homebrew_prefix_effective: >-
-      {{ dev_container_fortress_homebrew_prefix | default('/home/linuxbrew/.linuxbrew') }}
+      {{
+        dev_container_fortress_homebrew_prefix
+        | default(
+            '/home/linuxbrew/.linuxbrew' if ansible_facts['os_family'] != 'Darwin'
+            else '/opt/homebrew' if ansible_facts['architecture'] == 'arm64'
+            else '/usr/local'
+          )
+      }}
     dev_container_fortress_homebrew_repo_effective: >-
       {{ dev_container_fortress_homebrew_repo | default('https://github.com/Homebrew/brew') }}
     # `latest` resolves to the newest stable `X.Y.Z` tag, as Homebrew's own
@@ -308,6 +352,10 @@
       - devcontainer
       - vhs
       - ttyd
+    # Added to the list above on macOS ([homebrew.macos] in the tool pool).
+    dev_container_fortress_homebrew_macos_packages:
+      - gnu-sed
+      - reattach-to-user-namespace
 
   pre_tasks:
     - name: Prove Ansible reachability
@@ -347,6 +395,11 @@
     - role: dev_fortress_docker
       when:
         - dev_container_fortress_docker_manage_effective | bool
+        - ansible_facts['os_family'] != 'Darwin'
+    - role: dev_fortress_docker_macos
+      when:
+        - ansible_facts['os_family'] == 'Darwin'
+        - dev_container_fortress_docker_macos_manage_effective | bool
     # Everything below is the workstation layer, which workspace mode skips.
     - role: dev_fortress_shell_config_bootstrap
       when: dev_container_fortress_host_mode_effective == 'host'
@@ -360,6 +413,11 @@
         - dev_container_fortress_homebrew_manage_effective | bool
         - ansible_facts['os_family'] == 'Debian'
         - ansible_facts['distribution'] == 'Ubuntu'
+    - role: dev_fortress_homebrew_macos
+      when:
+        - dev_container_fortress_host_mode_effective == 'host'
+        - dev_container_fortress_homebrew_manage_effective | bool
+        - ansible_facts['os_family'] == 'Darwin'
     - role: dev_fortress_neovim_kickstart
       when:
         - dev_container_fortress_host_mode_effective == 'host'
@@ -383,7 +441,8 @@
       vars:
         dev_fortress_notices: >-
           {{
-            (dev_fortress_shell_config_bootstrap_notices | default([]))
+            (dev_fortress_docker_macos_notices | default([]))
+            + (dev_fortress_shell_config_bootstrap_notices | default([]))
             + (dev_fortress_tmux_notices | default([]))
           }}
       ansible.builtin.debug:

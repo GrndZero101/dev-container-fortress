@@ -1,0 +1,102 @@
+---
+# Gives macOS a container runtime without replacing one. A working `docker`
+# or an installed Docker Desktop or OrbStack is left alone; otherwise this
+# installs Colima and Docker's CLI from Homebrew and starts the VM.
+# docs/design/architecture.md records why Colima is the default.
+- name: Check for a working container runtime
+  ansible.builtin.command:
+    argv: [docker, info]
+  environment: &dev_fortress_docker_macos_env
+    PATH: "{{ dev_container_fortress_homebrew_prefix_effective }}/bin:/usr/local/bin:{{ ansible_facts['env']['PATH'] }}"
+  register: dev_fortress_docker_macos_info
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Look for an installed runtime app
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: "{{ dev_container_fortress_docker_macos_apps_effective }}"
+  register: dev_fortress_docker_macos_app_stats
+
+- name: Decide whether Colima is needed
+  ansible.builtin.set_fact:
+    dev_fortress_docker_macos_app: >-
+      {{
+        dev_fortress_docker_macos_app_stats.results
+        | selectattr('stat.exists') | map(attribute='item') | first | default('')
+      }}
+
+- name: Note a runtime app that is not running
+  ansible.builtin.set_fact:
+    dev_fortress_docker_macos_notices:
+      - >-
+        {{ dev_fortress_docker_macos_app }} is installed but its Docker engine
+        does not answer. Start it before using containers.
+  when:
+    - dev_fortress_docker_macos_info.rc != 0
+    - dev_fortress_docker_macos_app | length > 0
+
+- name: Provide Docker through Colima
+  when:
+    - dev_fortress_docker_macos_info.rc != 0
+    - dev_fortress_docker_macos_app | length == 0
+  block:
+    - name: Ensure Colima and the Docker CLI are present
+      community.general.homebrew:
+        path: "{{ dev_container_fortress_homebrew_prefix_effective }}/bin"
+        name: "{{ dev_container_fortress_docker_macos_packages }}"
+        state: present
+        update_homebrew: false
+      environment:
+        NONINTERACTIVE: "1"
+
+    - name: Ensure the Docker CLI plugin directory exists
+      ansible.builtin.file:
+        path: "{{ ansible_facts['env']['HOME'] }}/.docker/cli-plugins"
+        state: directory
+        mode: "0755"
+
+    # Docker does not search Homebrew's plugin directory. Links leave the
+    # user's ~/.docker/config.json alone.
+    - name: Link the buildx and compose plugins
+      ansible.builtin.file:
+        src: "{{ dev_container_fortress_homebrew_prefix_effective }}/lib/docker/cli-plugins/{{ item }}"
+        dest: "{{ ansible_facts['env']['HOME'] }}/.docker/cli-plugins/{{ item }}"
+        state: link
+      loop: [docker-buildx, docker-compose]
+      when: not ansible_check_mode
+
+    - name: Check for an existing Colima VM
+      ansible.builtin.stat:
+        path: "{{ item }}/default/colima.yaml"
+      loop:
+        - "{{ ansible_facts['env']['HOME'] }}/.colima"
+        - "{{ dev_container_fortress_xdg_config_home_effective }}/colima"
+      register: dev_fortress_docker_macos_vm
+
+    # The size applies to a new VM only, so a user's own `colima start` or
+    # colima.yaml settings survive a rerun.
+    - name: Start Colima
+      vars:
+        new_vm: "{{ dev_fortress_docker_macos_vm.results | selectattr('stat.exists') | length == 0 }}"
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['colima', 'start']
+            + ([
+              '--cpus', dev_container_fortress_docker_macos_cpus_effective | string,
+              '--memory', dev_container_fortress_docker_macos_memory_effective | string,
+            ] if new_vm | bool else [])
+          }}
+      environment: *dev_fortress_docker_macos_env
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Note how to keep Colima running
+      ansible.builtin.set_fact:
+        dev_fortress_docker_macos_notices:
+          - >-
+            Colima now provides Docker. It does not start at login: run
+            `colima start` after a reboot.

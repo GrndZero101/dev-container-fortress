@@ -21,6 +21,15 @@ a daily-driver workspace container. It skips `shell-config`, zinit, the login
 shell, Linuxbrew, Neovim kickstart, the optional tmux and Claude Code
 components, and the readiness report. `install.sh --mode workspace` uses it.
 
+Platforms:
+
+Roles that apply to one platform carry an `ansible_facts['os_family']` condition
+in the playbook, so other platforms skip them. macOS skips the native package
+roles, the Docker Engine role, and Linuxbrew. It uses
+`dev_fortress_docker_macos`, which installs Colima only when the Mac has no
+container runtime, and `dev_fortress_homebrew_macos`, which adds formulae to the
+Homebrew that `install.sh` installed.
+
 Role guidance:
 
 - keep roles small and composable
@@ -55,10 +64,12 @@ Expected early role candidates:
 - `dev_fortress_arch_base_packages`
 - `dev_fortress_native_bootstrap_prereqs`
 - `dev_fortress_docker`
+- `dev_fortress_docker_macos`
 - `dev_fortress_shell_config_bootstrap`
 - `dev_fortress_shell_config_zinit`
 - `dev_fortress_login_shell`
 - `dev_fortress_linuxbrew`
+- `dev_fortress_homebrew_macos`
 - `dev_fortress_neovim_kickstart`
 - `dev_fortress_claude_code`
 - `dev_fortress_shell_config_ready`
@@ -74,6 +85,7 @@ to the declared baseline, so do not hand-edit them.
 
 | State | Path | Owner on rerun |
 | --- | --- | --- |
+| `shell-config` clone in developer mode | `../shell-config` beside the Dev Fortress checkout | You: Dev Fortress clones it when missing and never updates it |
 | `shell-config` checkout | `${XDG_CONFIG_HOME}/shell-config` by default | Dev Fortress keeps it on the configured branch; local edits make the update fail instead of being discarded |
 | Active profile marker | `${XDG_STATE_HOME}/shell-config/active-profile` | Dev Fortress rewrites it with the selected profile |
 | Fortress profile `zinit` | `${XDG_DATA_HOME}/shell-config/<profile>/zinit/zinit.git` | Dev Fortress installs it when missing; plugin updates stay manual |

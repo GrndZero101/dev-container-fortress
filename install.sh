@@ -28,7 +28,10 @@ SUPPORTED_UBUNTU_VERSIONS="26.04 26.10 24.04"
 # python3-apt backs Ansible's apt module, and sudo backs become for root users.
 UBUNTU_PREREQ_PACKAGES="ca-certificates curl git zsh python3 python3-apt sudo"
 
+HOMEBREW_INSTALLER_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+
 PLATFORM_SUPPORTED=0
+PLATFORM_IS_MACOS=0
 PLATFORM_IS_WSL=0
 PLATFORM_LABEL=""
 SUDO_KEEPALIVE_PID=""
@@ -78,11 +81,11 @@ Pass flags through curl with: curl -fsSL .../install.sh | sh -s -- --mode cli
 
 Modes:
   host       Default. Install prerequisites, ft, and converge this machine
-             with the localhost host bootstrap (Ubuntu and WSL2 Ubuntu).
+             with the localhost host bootstrap (Ubuntu, WSL2 Ubuntu, macOS).
   cli        Install only the checkout, uv, ft, and Ansible.
   workspace  Thin host: prerequisites, Docker, and ft, plus the ubuntu-full
              daily-driver workspace image. Enter it with
-             `ft workspace enter ubuntu-full`.
+             `ft workspace enter ubuntu-full`. Ubuntu and WSL2 Ubuntu only.
 
 Workspace image (workspace mode only):
   --workspace-image local      Default. Build the image on this machine.
@@ -158,13 +161,15 @@ parse_args() {
 # Arguments:
 #   None.
 # Returns:
-#   None. Sets PLATFORM_SUPPORTED and PLATFORM_LABEL.
+#   None. Sets PLATFORM_SUPPORTED (Ubuntu), PLATFORM_IS_MACOS, and
+#   PLATFORM_LABEL.
 detect_platform() {
   kernel=$(uname -s)
   case "$kernel" in
     Linux) ;;
     Darwin)
       PLATFORM_LABEL="macOS"
+      PLATFORM_IS_MACOS=1
       return
       ;;
     *)
@@ -326,6 +331,60 @@ install_ubuntu_prereqs() {
   # The package list is intentionally word-split into separate arguments.
   # shellcheck disable=SC2086
   run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages
+}
+
+# Purpose: Print the Homebrew prefix this Mac uses.
+# Arguments:
+#   None.
+# Returns:
+#   Prints the prefix: Homebrew's own HOMEBREW_PREFIX when set, else the
+#   default for the CPU.
+macos_homebrew_prefix() {
+  if [ -n "${HOMEBREW_PREFIX:-}" ]; then
+    printf '%s\n' "$HOMEBREW_PREFIX"
+  elif [ "$(uname -m)" = "arm64" ]; then
+    printf '%s\n' "/opt/homebrew"
+  else
+    printf '%s\n' "/usr/local"
+  fi
+}
+
+# Purpose: Install the Xcode Command Line Tools and Homebrew when missing.
+# Arguments:
+#   None.
+# Returns:
+#   None. Exits when either is still missing afterwards.
+# Side effects:
+#   Homebrew's official installer installs both, without a prompt or a dialog
+#   once sudo is authenticated. A Mac that has both is not changed, and needs
+#   no password unless its login shell is not zsh. Puts brew on PATH.
+install_macos_prereqs() {
+  if [ "$(id -u)" = "0" ]; then
+    die "run the installer as your normal user on macOS; Homebrew refuses to run as root"
+  fi
+  brew_prefix=$(macos_homebrew_prefix)
+  if xcode-select -p >/dev/null 2>&1 && [ -x "$brew_prefix/bin/brew" ]; then
+    log_step "Native prerequisites already installed"
+    case "$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null)" in
+      */zsh) ;;
+      *) acquire_privilege ;;
+    esac
+  else
+    acquire_privilege
+    log_step "Installing the Xcode Command Line Tools and Homebrew; this takes a few minutes"
+    brew_installer=$(mktemp "${TMPDIR:-/tmp}/homebrew-install.XXXXXX")
+    curl -fsSL "$HOMEBREW_INSTALLER_URL" -o "$brew_installer" ||
+      die "could not download the Homebrew installer from $HOMEBREW_INSTALLER_URL"
+    # Under curl | sh, stdin is this script, so keep it from the child.
+    NONINTERACTIVE=1 /bin/bash "$brew_installer" </dev/null ||
+      die "the Homebrew installer failed; fix the problem above, then rerun this installer"
+    rm -f "$brew_installer"
+    xcode-select -p >/dev/null 2>&1 ||
+      die "the Xcode Command Line Tools are still missing; run 'xcode-select --install', then rerun this installer"
+    [ -x "$brew_prefix/bin/brew" ] || die "Homebrew is still missing from $brew_prefix"
+  fi
+  PATH="$brew_prefix/bin:$PATH"
+  export PATH
 }
 
 # Purpose: Check optional tooling needed for the first container validation loop.
@@ -627,8 +686,10 @@ main() {
     else
       log_step "Native prerequisites already installed"
     fi
+  elif [ "$PLATFORM_IS_MACOS" = "1" ] && [ "$INSTALL_MODE" = "host" ]; then
+    install_macos_prereqs
   elif [ "$INSTALL_MODE" != "cli" ]; then
-    die "$INSTALL_MODE mode supports Ubuntu and WSL2 Ubuntu, not ${PLATFORM_LABEL}; macOS is the next planned platform. Use --mode cli to install only the ft CLI"
+    die "$INSTALL_MODE mode does not support ${PLATFORM_LABEL}. host mode supports Ubuntu, WSL2 Ubuntu, and macOS; workspace mode supports Ubuntu and WSL2 Ubuntu. Use --mode cli to install only the ft CLI"
   else
     log_step "Checking required prerequisites"
     require_command git

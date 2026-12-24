@@ -118,12 +118,13 @@ targets.
 Ubuntu, on bare metal or WSL2, is the supported developer platform; the
 developer path above covers it.
 
-macOS supports only the installer's `cli` mode today, and macOS host mode is
-planned in `M5e`. To contribute from macOS, install `git`, `rsync`, and Docker
-Desktop (`brew install git rsync` and `brew install --cask docker`), confirm
+On macOS the same installer converges the Mac; see the
+[macOS notes](docs/quickstart.md#on-macos). To contribute without converging
+it, install `git`, `rsync`, and a container runtime such as Colima
+(`brew install git rsync colima docker docker-buildx`), confirm
 `docker buildx version` works, then use the
 [manual clone](docs/quickstart.md#manual-clone). That gives you `ft`, the
-tests, and the container loops, without converging the Mac itself.
+tests, and the container loops.
 
 ## Checks
 

@@ -1,6 +1,6 @@
 # Zero to Hero Quickstart
 
-One command takes a fresh Ubuntu or WSL2 Ubuntu machine to a Dev Fortress
+One command takes a fresh Ubuntu, WSL2 Ubuntu, or macOS machine to a Dev Fortress
 workstation: Docker, the managed zsh shell from
 [`shell-config`](https://github.com/GrndZero101/shell-config), the Homebrew
 toolchain, and the `ft` operator CLI. This page is the whole onramp; the other
@@ -10,8 +10,8 @@ docs go deeper on one area each.
 
 You need:
 
-- Ubuntu or WSL2 Ubuntu. Ubuntu 26.04 LTS is the tested baseline, on amd64 and
-  arm64
+- Ubuntu or WSL2 Ubuntu, or a Mac. Ubuntu 26.04 LTS is the tested baseline, on
+  amd64 and arm64; macOS is new and has [its own notes](#on-macos)
 
 - a user that can `sudo`
 
@@ -29,10 +29,9 @@ The installer adds everything else it needs before it starts: `ca-certificates`,
 `uv` and a pinned Python on its own.
 
 > [!NOTE]
-> On other platforms, including macOS today, only `--mode cli` works. It
-> installs no native packages, so `git`, `zsh`, and `curl` or `wget` must
-> already be present. On macOS, `xcode-select --install` provides `git`; `zsh`
-> and `curl` are built in. See [Install Modes](#gear-install-modes).
+> On other platforms only `--mode cli` works. It installs no native packages,
+> so `git`, `zsh`, and `curl` or `wget` must already be present. See
+> [Install Modes](#gear-install-modes).
 
 On WSL2, also check the following; for a brand-new Windows machine, the
 [clean start on Windows](wsl-bootstrap.md#checkered_flag-clean-start-on-windows)
@@ -41,6 +40,24 @@ lists the Windows-side setup:
 - `systemd` is on, which Docker needs. The installer checks it and tells you
   how to enable it if it is off
 - you start from the Linux filesystem, such as `~`, not from `/mnt/c/...`
+
+### On macOS
+
+The same command works on a Mac, Apple silicon first. The differences:
+
+- the installer adds the Xcode Command Line Tools and Homebrew when they are
+  missing, through Homebrew's official installer. It asks for your password
+  only then, or to change a login shell that is not zsh
+- run it as your normal user, because Homebrew refuses to run as root
+- a working Docker, Docker Desktop, or OrbStack is kept. A Mac with none of
+  them gets [Colima](https://github.com/abiosoft/colima) with half the CPUs and
+  up to 8 GiB of memory. Colima does not start at login: run `colima start`
+  after a reboot
+- `workspace` mode is Ubuntu only
+
+> [!NOTE]
+> macOS host mode has been tested with a simulated Homebrew and Docker, not yet
+> with a cold run on a fresh Mac.
 
 > [!TIP]
 > Dev Fortress and `shell-config` look best with a Nerd Font in your terminal:
@@ -227,7 +244,7 @@ without re-running the installer.
 | Mode | What it does |
 | --- | --- |
 | `host` (default) | Prerequisites, `ft`, and the full `localhost` bootstrap above |
-| `cli` | Prerequisites (Ubuntu only), the checkout, `uv`, `ft`, and Ansible; no other host changes |
+| `cli` | Prerequisites (Ubuntu only; on macOS, run `xcode-select --install` first), the checkout, `uv`, `ft`, and Ansible; no other host changes |
 | `workspace` | A thin host: prerequisites, `ft`, and Docker, plus the `ubuntu-full` daily-driver container image |
 
 `workspace` mode keeps the daily-driver toolchain in a container instead of on

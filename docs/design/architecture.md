@@ -111,6 +111,24 @@ Use shell or command tasks only when:
 Avoid letting host provisioning drift into large opaque shell snippets that are
 hard to reason about, hard to diff, and hard to rerun safely.
 
+#### Container runtime on macOS
+
+macOS runs Linux containers in a VM, so host mode has to choose who provides it.
+The host bootstrap keeps any runtime that is already installed, and installs
+Colima on a Mac that has none.
+
+| Runtime | For | Against |
+| --- | --- | --- |
+| Colima (default) | MIT licence; installs and starts from the command line, with no dialog or account | no GUI; does not start at login by itself; the Docker socket is not at `/var/run/docker.sock`, so tools must follow the Docker context |
+| Docker Desktop | the most widely used, with a GUI and vendor support | a paid subscription for larger organizations and government; its terms must be accepted in the app |
+| OrbStack | a polished native app | a paid licence for commercial and freelance use |
+
+The licence decides it: an unattended installer should not put software on a
+work machine that the user may have to pay for. Colima is also the only one that
+finishes without opening an app, which one-command convergence needs. Dev
+Fortress calls the `docker` CLI and follows its context, so switching runtime
+later needs no Dev Fortress change.
+
 ### Container targets
 
 Use:

@@ -41,7 +41,7 @@ To work on Dev Fortress itself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 | Target | State | Notes |
 | --- | --- | --- |
 | Ubuntu workstation, bare metal or WSL2 | Supported | One command; Ubuntu 26.04 LTS on amd64 and arm64 is the tested baseline |
-| macOS workstation | Partial | The installer's `cli` mode only; host mode is planned in `M5e` |
+| macOS workstation | New | One command in `host` mode, with Colima when no container runtime is installed; not yet proven by a cold run on a fresh Mac |
 | Remote Ubuntu host over SSH, including EC2 | Supported | `ft host ...` enrolls, probes, and converges it |
 | Arch host | New | x86_64 only; pacman supplies the toolchain instead of Homebrew |
 | Alpine host | Partial | Base packages, `shell-config`, and zsh as the login shell; no Homebrew toolchain |
