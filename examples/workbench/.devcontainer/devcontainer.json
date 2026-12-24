@@ -10,7 +10,8 @@
     "BROWSER": "/usr/local/bin/ft-host-browser-open",
     "GH_BROWSER": "/usr/local/bin/ft-host-browser-open",
     "DEV_FORTRESS_HOST_BROWSER_SOCKET": "/tmp/dev-fortress-host-services/browser-open.sock",
-    "SSH_AUTH_SOCK": "/tmp/dev-fortress-ssh-agent.sock"
+    "SSH_AUTH_SOCK": "/tmp/dev-fortress-ssh-agent.sock",
+    "AWS_PROFILE": "nonprod"
   },
   "mounts": [
     {

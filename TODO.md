@@ -1,20 +1,20 @@
 # Plan board — dev-container-fortress
 
-> 55 tasks · 7 done · 0 doing · 17 blocked
+> 55 tasks · 8 done · 1 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
 - [x] T-0001 Add a paragraph and an example to the main ft command docstrings — done 2026-11-21, 4a6bc18
 - [x] ~~T-0002 Operator: cold timed bare-metal Ubuntu baseline run (M5e baseline and M6b read-through)~~ — cancelled
 
-## M-0002 M5f: Agent workbench guardrails (3/8)
+## M-0002 M5f: Agent workbench guardrails (4/8)
 
 - [x] T-0003 M5f-1a: Enforce workbench filesystem guardrails in the renderer and --check — done 2026-11-28, 0d20329
 - [x] T-0004 M5f-1b: URL-only validation in ft.browser_bridge, then the bridge in the devcontainers for CLI terminal mode — done 2026-11-28, 061ff84
 - [x] T-0005 M5f-1c: SSH through a forwarded agent in VS Code and CLI terminal mode, with SSH commit signing — done 2026-12-24
-- [ ] T-0006 M5f-1d: op through a service-account token and a non-production default AWS_PROFILE in workbenches
-- [ ] T-0007 M5f-1e: Record what a full workbench protects in the container standards and architecture docs — waiting on T-0006
-- [ ] T-0008 M5f-2: Claude Code bypass mode by default in workbenches, with a PreToolUse deny-list hook
+- [x] T-0006 M5f-1d: op through a service-account token and a non-production default AWS_PROFILE in workbenches — done 2026-12-24
+- [ ] T-0007 M5f-1e: Record what a full workbench protects in the container standards and architecture docs
+- [ ] T-0008 M5f-2: Claude Code bypass mode by default in workbenches, with a PreToolUse deny-list hook — **doing** · verify: `uv run pytest ft/tests -q -k deny_list`
 - [ ] T-0009 Decide: does a workbench need Docker inside it (Docker-in-Docker, rootless, or Sysbox)? — blocked: Operator decision: record the choice with tp note, then close or unblock.
 - [ ] T-0010 Operator: in-workbench agent checks and a multi-hour bypass-mode Claude Code task delivered as a PR — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 

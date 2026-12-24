@@ -99,6 +99,8 @@ profile = "ubuntu-full"
 # local_build = "~/src/dev-container-fortress"
 trust = "full"
 ssh_signing = false
+op_service_account = false
+aws_profile = "nonprod"
 options = ["claude-code"]
 mounts = []
 extensions = []
@@ -116,6 +118,8 @@ repos = [
 | `local_build` | Build the image from a Dev Fortress checkout instead of pulling the published one. A relative path is relative to the workbench folder, so `repos/dev-container-fortress` builds from a clone. |
 | `trust` | `full`, the only level today. A locked-down `sealed` level is planned in [`M5d`](../project/milestones/M5d-sealed-agent-workbench.md). |
 | `ssh_signing` | `true` makes Git sign every commit with the forwarded SSH agent's key; see [SSH and Commit Signing](#ssh-and-commit-signing). |
+| `op_service_account` | `true` installs the 1Password CLI and passes it your host's `OP_SERVICE_ACCOUNT_TOKEN`; see [1Password and AWS](#1password-and-aws). |
+| `aws_profile` | The default `AWS_PROFILE` when the profile mounts AWS state. Names that look like production are refused. |
 | `options` | Optional components installed at container start, such as `claude-code`. Host-only options, such as the tmux profiles, are rejected. |
 | `mounts` | Persisted mounts to add to the profile's, such as `aws` or `gnupg`. |
 | `extensions` | VS Code extensions to add to the defaults. |
@@ -197,6 +201,33 @@ uses the first key `ssh-add -L` lists; with several, pick one inside the
 container with `git config --global user.signingkey "key::ssh-ed25519 AAAA..."`.
 Commits fail while no agent is reachable. Add the public key to your forge as a
 *signing* key, which GitHub keeps separate from authentication keys.
+
+## 1Password and AWS
+
+The 1Password desktop app cannot unlock `op` from inside a container, so a
+workbench uses a [service account](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/).
+Create one that can read only the vault this workbench needs, set
+`op_service_account = true`, and render. The first start installs `op` into the
+workbench's Homebrew volume.
+
+The token is never written to a file. It is read from the host environment of
+whichever command opens the session, so give it to that command:
+
+```bash
+export OP_SERVICE_ACCOUNT_TOKEN="$(op read 'op://Private/mybench service account/credential')"
+devcontainer up --workspace-folder ~/workbenches/mybench
+devcontainer exec --workspace-folder ~/workbenches/mybench zsh -l
+```
+
+For VS Code, start `code` from a shell that has the variable. Inside, `op read`
+then works for the vaults the service account can see. Everything running in
+the workbench, agents included, can read those vaults too.
+
+`AWS_PROFILE` defaults to `nonprod`, or to `aws_profile` from the workbench
+file. Until `~/.aws/config` in the workbench defines that profile, AWS commands
+stop with "profile could not be found" rather than fall back to another
+account. Reaching production takes a deliberate `--profile` or `export`. This
+prevents accidents only: it does not limit what the mounted credentials can do.
 
 ## Building the Image Locally
 

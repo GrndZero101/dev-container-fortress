@@ -36,6 +36,7 @@ from ft.container_targets import CONTAINER_TARGETS
 from ft.devcontainer import (
     browser_bridge_settings,
     build_args,
+    local_env,
     mount_paths,
     to_json,
     volume_mounts,
@@ -77,6 +78,21 @@ SSH_SIGNING_GIT_CONFIG: tuple[tuple[str, str], ...] = (
     ("gpg.ssh.program", "ssh-keygen"),
     ("gpg.ssh.defaultKeyCommand", "ssh-add -L"),
     ("commit.gpgsign", "true"),
+)
+
+# 1Password's CLI ships as a Homebrew cask, not a formula, so it cannot join the
+# image's formula floor. It lands in the persisted prefix, so only a workbench's
+# first start downloads it.
+OP_TOKEN_ENV = "OP_SERVICE_ACCOUNT_TOKEN"
+OP_INSTALL_COMMAND = (
+    "{ command -v op >/dev/null || "
+    "HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask 1password-cli; }"
+)
+DEFAULT_AWS_PROFILE = "nonprod"
+# A production word on its own, but not behind a negation such as ``non-prod``.
+PRODUCTION_PROFILE_PATTERN = re.compile(
+    r"(?<![a-z])(?<!non[-_.])(?<!not[-_.])(prod|prd|production|live)(?![a-z])",
+    re.IGNORECASE,
 )
 
 
@@ -165,6 +181,11 @@ class WorkbenchDefinition(BaseModel):
         trust: The trust level; only ``full`` exists until ``M5d``.
         ssh_signing: Whether Git signs commits with the forwarded SSH agent's
             first key. Off by default, because signing fails without an agent.
+        op_service_account: Whether to install the 1Password CLI and pass it
+            the host's ``OP_SERVICE_ACCOUNT_TOKEN``.
+        aws_profile: The default ``AWS_PROFILE`` where AWS state is mounted.
+            It must not name production, so reaching that takes a deliberate
+            switch.
         options: Optional components to install, such as ``claude-code``.
         mounts: Persisted mounts to add to the profile's.
         extensions: VS Code extensions to add to the defaults.
@@ -179,10 +200,33 @@ class WorkbenchDefinition(BaseModel):
     local_build: str | None = None
     trust: Literal["full"] = "full"
     ssh_signing: bool = False
+    op_service_account: bool = False
+    aws_profile: str = Field(default=DEFAULT_AWS_PROFILE, min_length=1)
     options: list[str] = Field(default_factory=list)
     mounts: list[str] = Field(default_factory=list)
     extensions: list[str] = Field(default_factory=list)
     repos: list[str] = Field(default_factory=list)
+
+    @field_validator("aws_profile")
+    @classmethod
+    def validate_aws_profile(cls, value: str) -> str:
+        """Refuse a default AWS profile that is named after production.
+
+        Args:
+            value: The profile name.
+
+        Returns:
+            The name unchanged.
+
+        Raises:
+            ValueError: For a name such as ``prod`` or ``acme-production``.
+        """
+        if PRODUCTION_PROFILE_PATTERN.search(value):
+            raise ValueError(
+                f"{value!r} looks like production; set a non-production default "
+                "and switch inside the workbench when needed"
+            )
+        return value
 
     @field_validator("options")
     @classmethod
@@ -352,6 +396,8 @@ def workbench_toml(definition: WorkbenchDefinition) -> str:
         + setting("local_build", definition.local_build, "~/src/dev-container-fortress")
         + f"trust = {json.dumps(definition.trust)}\n"
         + f"ssh_signing = {json.dumps(definition.ssh_signing)}\n"
+        + f"op_service_account = {json.dumps(definition.op_service_account)}\n"
+        + f"aws_profile = {json.dumps(definition.aws_profile)}\n"
         + f"options = {_toml_list(definition.options)}\n"
         + f"mounts = {_toml_list(definition.mounts)}\n"
         + f"extensions = {_toml_list(definition.extensions)}\n"
@@ -556,7 +602,8 @@ def render_workbench(
     Raises:
         ValueError: For an unknown profile, a profile with no published image
             and no ``local_build``, a ``local_build`` checkout without the
-            target's Dockerfile, or a definition that breaks a filesystem
+            target's Dockerfile, ``op_service_account`` on a target without
+            Homebrew, or a definition that breaks a filesystem
             guardrail (see :func:`guardrail_violations`).
     """
     if definition.profile not in profiles.profiles:
@@ -615,8 +662,18 @@ def render_workbench(
     if definition.ssh_signing:
         environment.update(ssh_signing_environment())
     content["containerEnv"] = environment
+    if definition.op_service_account:
+        if not target.homebrew:
+            raise ValueError(
+                f"op_service_account needs Homebrew, which {target.name} lacks"
+            )
+        # remoteEnv, not containerEnv: it reaches each session without being
+        # stored in the container's configuration, where `docker inspect` shows it.
+        content["remoteEnv"] = {OP_TOKEN_ENV: local_env(OP_TOKEN_ENV)}
     extra = tuple(profile.persisted_mounts) + tuple(definition.mounts)
     paths = mount_paths(homebrew=target.homebrew, option_names=options, extra=extra)
+    if "aws" in paths:
+        environment["AWS_PROFILE"] = definition.aws_profile
     # Named after the workbench, not ${devcontainerId}, so moving or
     # re-rendering the folder keeps its state.
     content["mounts"] = [
@@ -631,6 +688,8 @@ def render_workbench(
         if step.applies(homebrew=target.homebrew)
         and (step.option is None or step.option in options)
     ]
+    if definition.op_service_account:
+        steps.append(OP_INSTALL_COMMAND)
     if steps:
         content["postStartCommand"] = " && ".join(steps)
     violations = guardrail_violations(content)

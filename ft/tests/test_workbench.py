@@ -14,6 +14,7 @@ import pytest
 from ft.cli import _load_workspace_profile_manifest, app
 from ft.devcontainer import browser_bridge_settings
 from ft.workbench import (
+    OP_INSTALL_COMMAND,
     SSH_AGENT_CONTAINER_SOCKET,
     WorkbenchDefinition,
     guardrail_violations,
@@ -490,3 +491,76 @@ def test_ssh_agent_signing_is_opt_in(tmp_path: Path) -> None:
             check=True,
         )
         assert result.stdout.strip() == value
+
+
+def test_op_service_account_is_opt_in_and_stays_out_of_the_container_config(
+    tmp_path: Path,
+) -> None:
+    """The token comes through remoteEnv, which `docker inspect` cannot show."""
+    plain = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert "OP_SERVICE_ACCOUNT_TOKEN" not in json.dumps(plain)
+
+    definition = WorkbenchDefinition(name="wb", op_service_account=True)
+    content = _render(definition, tmp_path / "wb.toml")
+    assert content["remoteEnv"] == {
+        "OP_SERVICE_ACCOUNT_TOKEN": "${localEnv:OP_SERVICE_ACCOUNT_TOKEN}"
+    }
+    assert "OP_SERVICE_ACCOUNT_TOKEN" not in content["containerEnv"]
+    assert content["postStartCommand"].endswith(OP_INSTALL_COMMAND)
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_op_service_account_installs_the_cli_once(
+    tmp_path: Path, installed: bool
+) -> None:
+    """The start step runs brew only when op is missing."""
+    log = tmp_path / "log"
+    for name in ("brew", *(("op",) if installed else ())):
+        stub = tmp_path / name
+        stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\n', encoding="utf-8")
+        stub.chmod(0o755)
+    subprocess.run(
+        ["/bin/sh", "-c", OP_INSTALL_COMMAND], env={"PATH": str(tmp_path)}, check=True
+    )
+    calls = log.read_text(encoding="utf-8") if log.exists() else ""
+    assert calls == ("" if installed else "install --cask 1password-cli\n")
+
+
+def test_aws_profile_defaults_to_non_production(tmp_path: Path) -> None:
+    """AWS_PROFILE is set wherever AWS state is mounted, and only there."""
+    content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert content["containerEnv"]["AWS_PROFILE"] == "nonprod"
+    named = WorkbenchDefinition(name="wb", aws_profile="acme-dev")
+    content = _render(named, tmp_path / "wb.toml")
+    assert content["containerEnv"]["AWS_PROFILE"] == "acme-dev"
+
+    no_aws = WorkbenchDefinition(
+        name="wb", profile="ubuntu-gitforge", local_build=str(REPO_ROOT)
+    )
+    content = _render(no_aws, tmp_path / "wb.toml")
+    assert "AWS_PROFILE" not in content["containerEnv"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "allowed"),
+    [
+        ("nonprod", True),
+        ("non-prod", True),
+        ("acme_non_production", True),
+        ("product-dev", True),
+        ("delivery", True),
+        ("prod", False),
+        ("PROD", False),
+        ("acme-production", False),
+        ("acme_prd_admin", False),
+        ("prod2", False),
+        ("", False),
+    ],
+)
+def test_aws_profile_refuses_a_production_default(profile: str, allowed: bool) -> None:
+    """A production-looking default profile fails validation."""
+    if allowed:
+        assert WorkbenchDefinition(name="wb", aws_profile=profile)
+        return
+    with pytest.raises(ValueError, match="aws_profile"):
+        WorkbenchDefinition(name="wb", aws_profile=profile)
