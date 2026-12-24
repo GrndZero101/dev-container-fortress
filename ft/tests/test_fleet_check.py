@@ -292,7 +292,7 @@ def test_fleet_host_checks_filters_by_selector(
         }
     )
     monkeypatch.setattr(
-        "ft.cli._load_host_target_manifest", lambda config: (None, manifest)
+        "ft.hosts.load_host_target_manifest", lambda config: (None, manifest)
     )
     monkeypatch.setattr("ft.cli._fleet_installer", lambda ref: ("url", []))
 

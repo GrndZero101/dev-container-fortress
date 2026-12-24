@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ft.cli import _host_option_vars, _workspace_default_shell_config_checkout
+from ft.cli import _workspace_default_shell_config_checkout
 from ft.options import DEVELOPER_MODE_OPTION, parse_option_names
 
-from ft import common
+from ft import common, hosts
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DIR_VAR = "dev_container_fortress_shell_config_developer_dir"
@@ -41,8 +41,8 @@ def _git(cwd: Path, *args: str) -> str:
 def test_developer_mode_passes_the_sibling_clone_to_ansible() -> None:
     """Ansible gets the clone path only when the option is selected."""
     assert parse_option_names(DEVELOPER_MODE_OPTION) == (DEVELOPER_MODE_OPTION,)
-    assert DIR_VAR not in _host_option_vars(())
-    variables = _host_option_vars((DEVELOPER_MODE_OPTION,))
+    assert DIR_VAR not in hosts.host_option_vars(())
+    variables = hosts.host_option_vars((DEVELOPER_MODE_OPTION,))
     assert variables[DIR_VAR] == str(common.repo_root().parent / "shell-config")
 
 
@@ -54,7 +54,7 @@ def test_developer_mode_uses_the_clone_that_workspaces_mount(
     (tmp_path / "shell-config").mkdir()
     monkeypatch.setattr("ft.common.repo_root", lambda: tmp_path / "fortress")
     checkout = _workspace_default_shell_config_checkout()
-    assert _host_option_vars((DEVELOPER_MODE_OPTION,))[DIR_VAR] == str(checkout)
+    assert hosts.host_option_vars((DEVELOPER_MODE_OPTION,))[DIR_VAR] == str(checkout)
 
 
 @pytest.mark.skipif(shutil.which("zsh") is None, reason="the role runs csm with zsh")

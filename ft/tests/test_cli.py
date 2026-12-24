@@ -17,24 +17,11 @@ import typer
 from ft.cli import (
     TEST_FLEET_NAME,
     _build_workspace_profile,
-    _container_host_ssh_public_key_path,
     _deploy_rsync_command,
     _effective_install_root,
-    _ensure_container_target_running,
-    _host_target_manifest_toml,
-    _host_zsh_text,
     _init_test_workspace_secrets,
     _load_workspace_profile_manifest,
-    _parse_ansible_play_recap,
-    _relative_build_context_path,
-    _require_supported_container_architecture,
-    _resolve_container_targets,
-    _resolve_host_targets,
-    _resolve_single_container_target,
-    _stage_local_shell_config,
-    _up_single_container_target,
     _up_workspace_profile,
-    _upsert_host_targets,
     _validate_workspace_auth_runtime,
     _validate_workspace_profile,
     _workspace_auth_checks,
@@ -55,7 +42,7 @@ from ft.models import (
 from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
 
-from ft import common, ssh
+from ft import common, containers, hosts, ssh
 
 runner = CliRunner()
 
@@ -68,7 +55,7 @@ _SPOT_HISTORY_T0 = _SPOT_HISTORY_T1 - timedelta(hours=1)
 @pytest.fixture(autouse=True)
 def _pin_host_architecture(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin host architecture so target fan-out does not depend on the test host."""
-    monkeypatch.setattr("ft.cli.detect_architecture", lambda: "amd64")
+    monkeypatch.setattr("ft.platforms.detect_architecture", lambda: "amd64")
 
 
 def _load_spot_select_module() -> object:
@@ -280,14 +267,18 @@ def test_host_target_resolution_supports_all_and_wildcards() -> None:
         }
     )
 
-    assert [target.name for target in _resolve_host_targets("all", manifest)] == [
+    assert [target.name for target in hosts.resolve_host_targets("all", manifest)] == [
         "localhost",
         "dev-fortress-ubuntu",
     ]
-    assert [target.name for target in _resolve_host_targets("local*", manifest)] == [
+    assert [
+        target.name for target in hosts.resolve_host_targets("local*", manifest)
+    ] == [
         "localhost",
     ]
-    assert [target.name for target in _resolve_host_targets("dev-*", manifest)] == [
+    assert [
+        target.name for target in hosts.resolve_host_targets("dev-*", manifest)
+    ] == [
         "dev-fortress-ubuntu",
     ]
 
@@ -369,7 +360,9 @@ def test_host_ssh_runs_a_remote_command(tmp_path: Path, monkeypatch: object) -> 
     monkeypatch.setattr(
         "ft.ssh.host_ssh_command", lambda target: ["ssh", f"{target.user}@host"]
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
     monkeypatch.setattr(
         "ft.common.run_streaming_command",
         lambda command, env=None: (
@@ -468,7 +461,7 @@ def test_host_target_manifest_toml_round_trips() -> None:
         }
     )
 
-    rendered = _host_target_manifest_toml(manifest)
+    rendered = hosts.host_target_manifest_toml(manifest)
     round_tripped = HostTargetManifest.model_validate(tomllib.loads(rendered))
 
     assert round_tripped.model_dump() == manifest.model_dump()
@@ -519,7 +512,7 @@ def test_upsert_host_targets_replaces_existing_target() -> None:
         ).targets[0]
     ]
 
-    merged_manifest = _upsert_host_targets(existing_manifest, imported_targets)
+    merged_manifest = hosts.upsert_host_targets(existing_manifest, imported_targets)
 
     assert [target.name for target in merged_manifest.targets] == [
         "dev-fortress-ec2-dev",
@@ -655,7 +648,7 @@ def test_infra_aws_disposable_ubuntu_plan_injects_tf_vars(
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
-        "ft.cli._ensure_managed_ssh_public_key_for_name",
+        "ft.hosts.ensure_managed_ssh_public_key_for_name",
         lambda target_name, seed_config_path: public_key_path,
     )
 
@@ -704,7 +697,7 @@ def test_infra_aws_disposable_ubuntu_apply_auto_imports_target(
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
     monkeypatch.setattr(
-        "ft.cli._ensure_managed_ssh_public_key_for_name",
+        "ft.hosts.ensure_managed_ssh_public_key_for_name",
         lambda target_name, seed_config_path: public_key_path,
     )
 
@@ -782,7 +775,7 @@ def test_infra_aws_test_fleet_apply_targets_the_fleet_stack(
         }
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/terraform")
-    monkeypatch.setattr("ft.cli._ensure_managed_ssh_public_key_for_name", fake_key)
+    monkeypatch.setattr("ft.hosts.ensure_managed_ssh_public_key_for_name", fake_key)
     monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
     monkeypatch.setattr("ft.cli._import_terraform_host_targets", fake_import)
     prune_calls: list[set[str]] = []
@@ -2336,7 +2329,9 @@ def test_host_ssh_runs_with_managed_key_and_known_hosts(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
 
     def fake_stream(
         command: list[str],
@@ -2405,7 +2400,7 @@ def test_host_ssh_auto_starts_matching_docker_target(
         lambda target: tmp_path / "known_hosts",
     )
     monkeypatch.setattr(
-        "ft.cli._ensure_host_target_runtime_ready",
+        "ft.hosts.ensure_host_target_runtime_ready",
         lambda target: up_calls.append(target.name) is None or True,
     )
 
@@ -2448,7 +2443,7 @@ def test_host_ssh_interactive_uses_selected_target(
         calls.append(target.name)
         return 0
 
-    monkeypatch.setattr("ft.cli._ssh_single_host_target", fake_ssh_single_host_target)
+    monkeypatch.setattr("ft.hosts.ssh_single_host_target", fake_ssh_single_host_target)
 
     result = runner.invoke(
         app,
@@ -2532,7 +2527,9 @@ def test_deploy_init_clones_dev_and_shell_config(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
 
     def fake_stream(
         command: list[str],
@@ -2593,7 +2590,9 @@ def test_deploy_init_supports_workspace_parent_override(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
 
     def fake_stream(
         command: list[str],
@@ -2651,7 +2650,9 @@ def test_deploy_sync_mirrors_dev_and_shell_config(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
 
     def fake_stream(
         command: list[str],
@@ -2716,7 +2717,9 @@ def test_deploy_sync_requires_shell_config_checkout_by_default(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
     monkeypatch.setattr("ft.cli._workspace_default_shell_config_checkout", lambda: None)
 
     result = runner.invoke(
@@ -2757,7 +2760,9 @@ def test_deploy_exec_runs_from_remote_dev_checkout(
         "ft.ssh.refresh_managed_known_host",
         lambda target: tmp_path / "known_hosts",
     )
-    monkeypatch.setattr("ft.cli._ensure_host_target_runtime_ready", lambda target: True)
+    monkeypatch.setattr(
+        "ft.hosts.ensure_host_target_runtime_ready", lambda target: True
+    )
 
     def fake_stream(
         command: list[str],
@@ -2852,7 +2857,7 @@ def test_host_zsh_text_uses_remote_zsh_for_ssh_targets(
 
     monkeypatch.setattr("ft.common.run_command", fake_run_command)
 
-    ok, output = _host_zsh_text(
+    ok, output = hosts.host_zsh_text(
         target,
         "print -r -- ready",
         known_hosts_path=tmp_path / "known_hosts",
@@ -2896,7 +2901,7 @@ def test_host_secrets_validate_local_reports_info_as_success(
             return True, "missing\n"
         raise AssertionError(f"unexpected host secrets check: {command}")
 
-    monkeypatch.setattr("ft.cli._host_zsh_text", fake_host_zsh_text)
+    monkeypatch.setattr("ft.hosts.host_zsh_text", fake_host_zsh_text)
 
     result = runner.invoke(
         app,
@@ -2931,7 +2936,7 @@ def test_host_secrets_validate_ssh_prepares_runtime_and_known_hosts(
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(
-        "ft.cli._ensure_host_target_runtime_ready",
+        "ft.hosts.ensure_host_target_runtime_ready",
         lambda target: runtime_calls.append(target.name) is None or True,
     )
     monkeypatch.setattr(
@@ -2958,7 +2963,7 @@ def test_host_secrets_validate_ssh_prepares_runtime_and_known_hosts(
             return True, "initialized\n"
         raise AssertionError(f"unexpected host secrets check: {command}")
 
-    monkeypatch.setattr("ft.cli._host_zsh_text", fake_host_zsh_text)
+    monkeypatch.setattr("ft.hosts.host_zsh_text", fake_host_zsh_text)
 
     result = runner.invoke(
         app,
@@ -3110,7 +3115,7 @@ def test_validate_workspace_profile_fails_when_ft_does_not_run(
                 return True, output
         return True, "ok"
 
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell_text)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
     report = _validate_workspace_profile(
         "ubuntu-base",
@@ -3264,7 +3269,7 @@ def test_build_workspace_profile_forwards_image_build_layer_args(
         calls.append({"target": target, **kwargs})
         return True
 
-    monkeypatch.setattr("ft.cli._build_single_container_target", fake_build)
+    monkeypatch.setattr("ft.containers.build_single_container_target", fake_build)
 
     profile = WorkspaceProfileDefinition(
         description="gitforge",
@@ -3311,7 +3316,7 @@ def test_build_workspace_profile_forwards_os_release(monkeypatch: object) -> Non
         calls.append({"target": target, **kwargs})
         return True
 
-    monkeypatch.setattr("ft.cli._build_single_container_target", fake_build)
+    monkeypatch.setattr("ft.containers.build_single_container_target", fake_build)
 
     profile = WorkspaceProfileDefinition(
         description="rolling", container_target="ubuntu", os_release="rolling"
@@ -3567,7 +3572,7 @@ def test_validate_workspace_auth_runtime_reports_secrets_readiness(
             return True, outputs["password_store_initialized"]
         raise AssertionError(f"unexpected shell check: {command}")
 
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell_text)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
     monkeypatch.setattr(
         "ft.cli._load_workspace_profile_manifest",
         lambda: WorkspaceProfileManifest.model_validate(
@@ -3656,7 +3661,7 @@ def test_workspace_secrets_init_test_creates_disposable_state(
         shell_commands.append(command)
         return True, "initialized disposable secrets with key ABC123\n"
 
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell_text)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
     profile = WorkspaceProfileDefinition(
         description="secrets",
@@ -3765,7 +3770,7 @@ def test_workspace_secrets_init_test_force_uses_alias_safe_cleanup(
         shell_commands.append(command)
         return True, "initialized disposable secrets with key ABC123\n"
 
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell_text)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
     profile = WorkspaceProfileDefinition(
         description="secrets",
@@ -4430,7 +4435,7 @@ def test_validate_workspace_profile_checks_selected_claude_code(
                 return True, output
         return True, "ok"
 
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell_text)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell_text)
 
     report = _validate_workspace_profile(
         "ubuntu-base", WorkspaceProfileDefinition(description="base")
@@ -4460,7 +4465,7 @@ def test_doctor_defaults_to_all_targets(monkeypatch: object) -> None:
         calls.append(targets + (["--json"] if json_output else []))
         return True
 
-    monkeypatch.setattr("ft.cli._run_doctor", fake_run_doctor)
+    monkeypatch.setattr("ft.containers.run_doctor", fake_run_doctor)
 
     result = runner.invoke(app, ["doctor"])
 
@@ -4519,7 +4524,7 @@ def test_doctor_accepts_wildcard_target(monkeypatch: object) -> None:
         calls.append(targets + (["--json"] if json_output else []))
         return True
 
-    monkeypatch.setattr("ft.cli._run_doctor", fake_run_doctor)
+    monkeypatch.setattr("ft.containers.run_doctor", fake_run_doctor)
 
     result = runner.invoke(app, ["doctor", "alp*"])
 
@@ -4535,7 +4540,7 @@ def test_doctor_supports_json_output(monkeypatch: object) -> None:
         calls.append((targets, json_output))
         return True
 
-    monkeypatch.setattr("ft.cli._run_doctor", fake_run_doctor)
+    monkeypatch.setattr("ft.containers.run_doctor", fake_run_doctor)
 
     result = runner.invoke(app, ["doctor", "--json", "ubuntu"])
 
@@ -4766,7 +4771,7 @@ def test_host_doctor_probe_auto_starts_matching_docker_target(
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     monkeypatch.setattr(
-        "ft.cli._up_single_container_target",
+        "ft.containers.up_single_container_target",
         lambda target: up_calls.append(target) is None or True,
     )
     monkeypatch.setattr("ft.ssh.wait_for_target_ssh_service", lambda target: True)
@@ -4811,7 +4816,7 @@ def test_host_doctor_interactive_uses_selected_targets(
         calls.extend(target.name for target in targets)
         return True
 
-    monkeypatch.setattr("ft.cli._run_host_doctor", fake_run_host_doctor)
+    monkeypatch.setattr("ft.hosts.run_host_doctor", fake_run_host_doctor)
 
     result = runner.invoke(
         app,
@@ -5106,10 +5111,10 @@ def test_host_validate_runs_doctor_and_bootstrap_sequence(
             "target_recaps": {targets[0].name: {"changed": 0}},
         }
 
-    monkeypatch.setattr("ft.cli._run_host_doctor", fake_run_host_doctor)
-    monkeypatch.setattr("ft.cli._bootstrap_host_targets", fake_bootstrap)
+    monkeypatch.setattr("ft.hosts.run_host_doctor", fake_run_host_doctor)
+    monkeypatch.setattr("ft.hosts.bootstrap_host_targets", fake_bootstrap)
     monkeypatch.setattr(
-        "ft.cli._bootstrap_host_targets_with_result", fake_bootstrap_with_result
+        "ft.hosts.bootstrap_host_targets_with_result", fake_bootstrap_with_result
     )
 
     result = runner.invoke(
@@ -5153,8 +5158,8 @@ def test_host_validate_stops_on_first_failure(
         calls.append(("bootstrap", check, ask_become_pass))
         return 1 if check else 0
 
-    monkeypatch.setattr("ft.cli._run_host_doctor", fake_run_host_doctor)
-    monkeypatch.setattr("ft.cli._bootstrap_host_targets", fake_bootstrap)
+    monkeypatch.setattr("ft.hosts.run_host_doctor", fake_run_host_doctor)
+    monkeypatch.setattr("ft.hosts.bootstrap_host_targets", fake_bootstrap)
 
     result = runner.invoke(
         app,
@@ -5209,10 +5214,10 @@ def test_host_validate_passes_ask_become_pass_to_bootstrap(
             "target_recaps": {targets[0].name: {"changed": 0}},
         }
 
-    monkeypatch.setattr("ft.cli._run_host_doctor", fake_run_host_doctor)
-    monkeypatch.setattr("ft.cli._bootstrap_host_targets", fake_bootstrap)
+    monkeypatch.setattr("ft.hosts.run_host_doctor", fake_run_host_doctor)
+    monkeypatch.setattr("ft.hosts.bootstrap_host_targets", fake_bootstrap)
     monkeypatch.setattr(
-        "ft.cli._bootstrap_host_targets_with_result", fake_bootstrap_with_result
+        "ft.hosts.bootstrap_host_targets_with_result", fake_bootstrap_with_result
     )
 
     result = runner.invoke(
@@ -5242,10 +5247,10 @@ def test_host_validate_fails_when_final_convergence_still_changes(
     """Host validate should fail if the final bootstrap pass still reports changes."""
     config_path = _write_host_config(tmp_path)
 
-    monkeypatch.setattr("ft.cli._run_host_doctor", lambda *args, **kwargs: True)
-    monkeypatch.setattr("ft.cli._bootstrap_host_targets", lambda *args, **kwargs: 0)
+    monkeypatch.setattr("ft.hosts.run_host_doctor", lambda *args, **kwargs: True)
+    monkeypatch.setattr("ft.hosts.bootstrap_host_targets", lambda *args, **kwargs: 0)
     monkeypatch.setattr(
-        "ft.cli._bootstrap_host_targets_with_result",
+        "ft.hosts.bootstrap_host_targets_with_result",
         lambda targets, **kwargs: {
             "returncode": 0,
             "target_recaps": {targets[0].name: {"changed": 1}},
@@ -5278,7 +5283,7 @@ def test_host_validate_accepts_all_selector(
         calls.append(target.name)
         return True
 
-    monkeypatch.setattr("ft.cli._validate_host_target", fake_validate_host_target)
+    monkeypatch.setattr("ft.hosts.validate_host_target", fake_validate_host_target)
 
     result = runner.invoke(
         app,
@@ -5317,7 +5322,7 @@ def test_host_validate_interactive_accepts_selected_targets(
         calls.append(target.name)
         return True
 
-    monkeypatch.setattr("ft.cli._validate_host_target", fake_validate_host_target)
+    monkeypatch.setattr("ft.hosts.validate_host_target", fake_validate_host_target)
 
     result = runner.invoke(
         app,
@@ -5356,21 +5361,21 @@ def test_plan_uses_environment_defaults(monkeypatch: object) -> None:
 
 def test_container_target_resolution_supports_all_and_wildcards() -> None:
     """Container target selectors should support exact, all, and wildcard input."""
-    assert _resolve_container_targets("ubuntu") == ["ubuntu"]
-    assert _resolve_container_targets("all") == ["ubuntu", "alpine", "arch"]
-    assert _resolve_container_targets("alp*") == ["alpine"]
-    assert _resolve_container_targets("arch") == ["arch"]
+    assert containers.resolve_container_targets("ubuntu") == ["ubuntu"]
+    assert containers.resolve_container_targets("all") == ["ubuntu", "alpine", "arch"]
+    assert containers.resolve_container_targets("alp*") == ["alpine"]
+    assert containers.resolve_container_targets("arch") == ["arch"]
 
 
 def test_container_target_resolution_skips_unsupported_architectures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fan-out selectors should skip amd64-only targets on arm64 hosts."""
-    monkeypatch.setattr("ft.cli.detect_architecture", lambda: "arm64")
+    monkeypatch.setattr("ft.platforms.detect_architecture", lambda: "arm64")
 
-    assert _resolve_container_targets("all") == ["ubuntu", "alpine"]
-    assert _resolve_container_targets("a*") == ["alpine"]
-    assert _resolve_container_targets("arch") == ["arch"]
+    assert containers.resolve_container_targets("all") == ["ubuntu", "alpine"]
+    assert containers.resolve_container_targets("a*") == ["alpine"]
+    assert containers.resolve_container_targets("arch") == ["arch"]
 
 
 def test_container_build_refuses_arch_on_arm64(
@@ -5378,7 +5383,7 @@ def test_container_build_refuses_arch_on_arm64(
 ) -> None:
     """Arch builds should stop before invoking Docker on unsupported hosts."""
     commands: list[list[str]] = []
-    monkeypatch.setattr("ft.cli.detect_architecture", lambda: "arm64")
+    monkeypatch.setattr("ft.platforms.detect_architecture", lambda: "arm64")
     monkeypatch.setattr(
         "ft.common.run_command", lambda command: commands.append(command)
     )
@@ -5388,13 +5393,13 @@ def test_container_build_refuses_arch_on_arm64(
     assert result.exit_code != 0
     assert "unsupported architecture for arch" in result.stdout
     assert commands == []
-    assert _require_supported_container_architecture("ubuntu") is True
+    assert containers.require_supported_container_architecture("ubuntu") is True
 
 
 def test_single_target_resolution_rejects_multi_match() -> None:
     """Interactive container commands should reject selectors that fan out."""
     with pytest.raises(typer.BadParameter):
-        _resolve_single_container_target("*", command_name="shell")
+        containers.resolve_single_container_target("*", command_name="shell")
 
 
 def test_last_non_empty_line_prefers_the_final_meaningful_line() -> None:
@@ -5404,7 +5409,7 @@ def test_last_non_empty_line_prefers_the_final_meaningful_line() -> None:
 
 def test_parse_ansible_play_recap_reads_changed_counts() -> None:
     """Ansible recap parsing should preserve per-target change counters."""
-    recap = _parse_ansible_play_recap(
+    recap = hosts.parse_ansible_play_recap(
         """
 PLAY RECAP *********************************************************************
 localhost : ok=11 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
@@ -5418,7 +5423,7 @@ dev-fortress-ubuntu : ok=9 changed=2 unreachable=0 failed=0 skipped=1 rescued=0 
 
 def test_parse_ansible_play_recap_accepts_logged_prefixes() -> None:
     """Ansible recap parsing should tolerate timestamped log prefixes."""
-    recap = _parse_ansible_play_recap(
+    recap = hosts.parse_ansible_play_recap(
         """
 2026-04-19 11:10:34,123 p=12345 u=timl n=ansible | PLAY RECAP ********************************
 2026-04-19 11:10:34,124 p=12345 u=timl n=ansible | localhost : ok=14 changed=0 unreachable=0 failed=0 skipped=6 rescued=0 ignored=0
@@ -5439,7 +5444,7 @@ def test_container_validate_runs_for_wildcard_target(monkeypatch: object) -> Non
             target=target, container=f"{target}-container", success=True, checks=[]
         )
 
-    monkeypatch.setattr("ft.cli._validate_single_container_target", fake_validate)
+    monkeypatch.setattr("ft.containers.validate_single_container_target", fake_validate)
 
     result = runner.invoke(app, ["container", "validate", "*"])
 
@@ -5458,7 +5463,7 @@ def test_container_validate_supports_json_output(monkeypatch: object) -> None:
             checks=[{"stat": "OK", "check": "runtime_user", "detail": "vscode"}],
         )
 
-    monkeypatch.setattr("ft.cli._validate_single_container_target", fake_validate)
+    monkeypatch.setattr("ft.containers.validate_single_container_target", fake_validate)
 
     result = runner.invoke(app, ["container", "validate", "--json", "ubuntu"])
 
@@ -5475,7 +5480,7 @@ def test_container_build_runs_for_all_targets(monkeypatch: object) -> None:
         calls.append(target)
         return True
 
-    monkeypatch.setattr("ft.cli._build_single_container_target", fake_build)
+    monkeypatch.setattr("ft.containers.build_single_container_target", fake_build)
 
     result = runner.invoke(app, ["container", "build", "all"])
 
@@ -5491,7 +5496,7 @@ def test_container_build_forwards_shell_config_options(monkeypatch: object) -> N
         calls.append({"target": target, **kwargs})
         return True
 
-    monkeypatch.setattr("ft.cli._build_single_container_target", fake_build)
+    monkeypatch.setattr("ft.containers.build_single_container_target", fake_build)
 
     result = runner.invoke(
         app,
@@ -5526,9 +5531,13 @@ def test_build_context_path_must_live_under_local() -> None:
     import typer
 
     staged = common.repo_root() / ".local" / "sources" / "shell-config"
-    assert _relative_build_context_path(staged) == ".local/sources/shell-config"
+    assert (
+        containers.relative_build_context_path(staged) == ".local/sources/shell-config"
+    )
     with pytest.raises(typer.BadParameter, match=r"\.local/"):
-        _relative_build_context_path(common.repo_root() / "sources" / "shell-config")
+        containers.relative_build_context_path(
+            common.repo_root() / "sources" / "shell-config"
+        )
 
 
 def test_container_status_defaults_to_all_targets(monkeypatch: object) -> None:
@@ -5538,7 +5547,7 @@ def test_container_status_defaults_to_all_targets(monkeypatch: object) -> None:
     def fake_render(targets: list[str]) -> None:
         calls.append(targets)
 
-    monkeypatch.setattr("ft.cli._render_container_status", fake_render)
+    monkeypatch.setattr("ft.containers.render_container_status", fake_render)
 
     result = runner.invoke(app, ["container", "status"])
 
@@ -5557,7 +5566,7 @@ def test_stage_local_shell_config_excludes_runtime_junk(tmp_path: Path) -> None:
     (source / "README.md").write_text("hello\n", encoding="utf-8")
     destination = tmp_path / "staged"
 
-    staged_path = _stage_local_shell_config(source, destination)
+    staged_path = containers.stage_local_shell_config(source, destination)
 
     assert staged_path == destination
     assert (destination / "README.md").is_file()
@@ -5573,7 +5582,7 @@ def test_container_up_runs_for_wildcard_target(monkeypatch: object) -> None:
         calls.append(target)
         return True
 
-    monkeypatch.setattr("ft.cli._up_single_container_target", fake_up)
+    monkeypatch.setattr("ft.containers.up_single_container_target", fake_up)
 
     result = runner.invoke(app, ["container", "up", "*"])
 
@@ -5606,11 +5615,11 @@ def test_ensure_container_running_reuses_running_container(
         "ft.common.run_command", _fake_container_state(commands, "true")
     )
     monkeypatch.setattr(
-        "ft.cli._up_single_container_target",
+        "ft.containers.up_single_container_target",
         lambda target: pytest.fail("running container must not be replaced"),
     )
 
-    assert _ensure_container_target_running("ubuntu") is True
+    assert containers.ensure_container_target_running("ubuntu") is True
     assert len(commands) == 1
 
 
@@ -5623,11 +5632,11 @@ def test_ensure_container_running_starts_stopped_container(
         "ft.common.run_command", _fake_container_state(commands, "false")
     )
     monkeypatch.setattr(
-        "ft.cli._up_single_container_target",
+        "ft.containers.up_single_container_target",
         lambda target: pytest.fail("stopped container must not be replaced"),
     )
 
-    assert _ensure_container_target_running("ubuntu") is True
+    assert containers.ensure_container_target_running("ubuntu") is True
     assert commands[-1] == ["docker", "start", "dev-fortress-ubuntu-test"]
 
 
@@ -5639,11 +5648,11 @@ def test_ensure_container_running_creates_missing_container(
     created: list[str] = []
     monkeypatch.setattr("ft.common.run_command", _fake_container_state(commands, None))
     monkeypatch.setattr(
-        "ft.cli._up_single_container_target",
+        "ft.containers.up_single_container_target",
         lambda target: created.append(target) or True,
     )
 
-    assert _ensure_container_target_running("ubuntu") is True
+    assert containers.ensure_container_target_running("ubuntu") is True
     assert created == ["ubuntu"]
 
 
@@ -5653,7 +5662,7 @@ def test_container_up_ubuntu_enables_ssh_with_managed_key_mount(
     """Ubuntu disposable targets should publish SSH and mount the managed key."""
     commands: list[list[str]] = []
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    public_key_path = _container_host_ssh_public_key_path("ubuntu")
+    public_key_path = containers.container_host_ssh_public_key_path("ubuntu")
     assert public_key_path is not None
     public_key_path.parent.mkdir(parents=True, exist_ok=True)
     public_key_path.write_text(
@@ -5682,7 +5691,7 @@ def test_container_up_ubuntu_enables_ssh_with_managed_key_mount(
 
     monkeypatch.setattr("ft.common.run_command", fake_run)
 
-    assert _up_single_container_target("ubuntu") is True
+    assert containers.up_single_container_target("ubuntu") is True
     run_command = commands[-1]
     assert "--publish" in run_command
     assert "127.0.0.1:2222:2222" in run_command
@@ -5710,7 +5719,7 @@ def test_container_up_arch_publishes_dedicated_ssh_port(
 
     monkeypatch.setattr("ft.common.run_command", fake_run)
 
-    assert _up_single_container_target("arch") is True
+    assert containers.up_single_container_target("arch") is True
     run_command = commands[-1]
     assert "127.0.0.1:2224:2222" in run_command
     assert "dev-container-fortress:arch-test" in run_command
@@ -5742,7 +5751,7 @@ def test_container_up_alpine_enables_ssh_entrypoint(monkeypatch: object) -> None
 
     monkeypatch.setattr("ft.common.run_command", fake_run)
 
-    assert _up_single_container_target("alpine") is True
+    assert containers.up_single_container_target("alpine") is True
     run_command = commands[-1]
     assert run_command[-4:] == [
         "sudo",
@@ -5760,7 +5769,7 @@ def test_container_down_runs_for_all_targets(monkeypatch: object) -> None:
         calls.append(target)
         return True
 
-    monkeypatch.setattr("ft.cli._down_single_container_target", fake_down)
+    monkeypatch.setattr("ft.containers.down_single_container_target", fake_down)
 
     result = runner.invoke(app, ["container", "down", "all"])
 
@@ -5776,7 +5785,7 @@ def test_container_reset_runs_for_wildcard_target(monkeypatch: object) -> None:
         calls.append(target)
         return True
 
-    monkeypatch.setattr("ft.cli._reset_single_container_target", fake_reset)
+    monkeypatch.setattr("ft.containers.reset_single_container_target", fake_reset)
 
     result = runner.invoke(app, ["container", "reset", "*"])
 
@@ -5792,7 +5801,7 @@ def test_container_logs_runs_for_single_target(monkeypatch: object) -> None:
         calls.append(target)
         return 0
 
-    monkeypatch.setattr("ft.cli._logs_single_container_target", fake_logs)
+    monkeypatch.setattr("ft.containers.logs_single_container_target", fake_logs)
 
     result = runner.invoke(app, ["container", "logs", "ubuntu"])
 
@@ -5808,7 +5817,7 @@ def test_container_exec_passes_command_arguments(monkeypatch: object) -> None:
         calls.append((target, command))
         return 0
 
-    monkeypatch.setattr("ft.cli._exec_single_container_target", fake_exec)
+    monkeypatch.setattr("ft.containers.exec_single_container_target", fake_exec)
 
     result = runner.invoke(app, ["container", "exec", "ubuntu", "env", "TERM"])
 
@@ -5834,10 +5843,10 @@ def test_exec_helpers_allocate_tty_only_for_terminals(
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: stdin_is_tty)
     monkeypatch.setattr("ft.common.run_streaming_command", fake_stream)
-    monkeypatch.setattr("ft.cli._container_exists", lambda target: True)
+    monkeypatch.setattr("ft.containers.container_exists", lambda target: True)
     monkeypatch.setattr("ft.cli._workspace_exists", lambda profile: True)
 
-    assert cli._exec_single_container_target("ubuntu", ["true"]) == 0
+    assert containers.exec_single_container_target("ubuntu", ["true"]) == 0
     assert cli._exec_workspace_profile("ubuntu-base", ["true"]) == 0
 
     assert [command[2:-2] for command in calls] == [expected_flags, expected_flags]
@@ -5851,7 +5860,7 @@ def test_container_shell_runs_for_single_target(monkeypatch: object) -> None:
         calls.append(target)
         return 0
 
-    monkeypatch.setattr("ft.cli._shell_single_container_target", fake_shell)
+    monkeypatch.setattr("ft.containers.shell_single_container_target", fake_shell)
 
     result = runner.invoke(app, ["container", "shell", "alpine"])
 
@@ -5867,7 +5876,7 @@ def test_container_refresh_runs_for_single_target(monkeypatch: object) -> None:
         calls.append((target, kwargs))
         return True
 
-    monkeypatch.setattr("ft.cli._refresh_single_container_target", fake_refresh)
+    monkeypatch.setattr("ft.containers.refresh_single_container_target", fake_refresh)
 
     result = runner.invoke(app, ["container", "refresh", "ubuntu"])
 
@@ -5895,7 +5904,7 @@ def test_container_enter_runs_for_single_target(monkeypatch: object) -> None:
         calls.append(target)
         return 0
 
-    monkeypatch.setattr("ft.cli._enter_single_container_target", fake_enter)
+    monkeypatch.setattr("ft.containers.enter_single_container_target", fake_enter)
 
     result = runner.invoke(app, ["container", "enter", "alpine"])
 

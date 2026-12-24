@@ -48,7 +48,7 @@ def test_doctor_json_matches_the_typed_shape(
     monkeypatch.setattr(
         "ft.common.run_command", lambda _: _completed(0 if image else 1)
     )
-    monkeypatch.setattr("ft.cli._container_status_value", lambda _: container)
+    monkeypatch.setattr("ft.containers.container_status_value", lambda _: container)
 
     result = runner.invoke(app, ["doctor", "--json", "ubuntu"])
     assert result.exit_code == code, result.output
@@ -116,7 +116,7 @@ def test_validate_json_matches_the_typed_shape(
         return True, "/usr/bin/tool"
 
     monkeypatch.setattr("ft.common.run_command", lambda _: _completed())
-    monkeypatch.setattr("ft.cli._shell_text", fake_shell)
+    monkeypatch.setattr("ft.containers.shell_text", fake_shell)
 
     result = runner.invoke(app, ["container", "validate", "--json", "ubuntu"])
     assert result.exit_code == (1 if fault else 0), result.output

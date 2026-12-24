@@ -12,7 +12,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import tomllib
@@ -24,7 +23,7 @@ from rich.live import Live
 from rich.markup import escape
 from rich.table import Table
 
-from ft import browser_bridge, common, ssh
+from ft import browser_bridge, common, containers, hosts, platforms, ssh
 from ft.container_runtime import (
     HOMEBREW_PREFIX,
     OPTION_ENV,
@@ -72,27 +71,20 @@ from ft.models import (
 )
 from ft.options import (
     CATALOG,
-    DEVELOPER_MODE_OPTION,
     OPTIONS_ENV,
     OptionSelection,
     load_saved_options,
-    option_ansible_vars,
     options_config_path,
     parse_option_names,
-    resolve_options,
     save_options,
 )
-from ft.platforms import detect_architecture, detect_system
-from ft.recap import parse_play_recaps
 from ft.reports import (
-    CheckResult,
     ContainerValidationReport,
     ContainerValidationSummary,
-    DoctorReport,
 )
 from ft.secrets import run_secret_readiness_checks
 from ft.settings import FtSettings
-from ft.tool_pool import default_tool_pool_manifest_path, load_tool_pool_manifest
+from ft.tool_pool import load_tool_pool_manifest
 from ft.workbench import (
     DEFAULT_PROFILE,
     WorkbenchDefinition,
@@ -238,10 +230,6 @@ app.add_typer(devcontainer_app, name="devcontainer")
 app.add_typer(workbench_app, name="workbench")
 app.add_typer(completion_app, name="completion")
 
-SUPPORTED_SHELL_CONFIG_SOURCES = ("github", "local")
-# `host` converges the full workstation; `workspace` stops at the bootstrap
-# floor plus Docker, for a thin host that runs a daily-driver workspace.
-HOST_BOOTSTRAP_MODES = ("host", "workspace")
 DEFAULT_DEPLOY_WORKSPACE_PARENT = "~/workspaces/tboss"
 DEFAULT_DEPLOY_REMOTE_ROOT = DEFAULT_DEPLOY_WORKSPACE_PARENT
 DEPLOY_RSYNC_EXCLUDES = (
@@ -414,8 +402,10 @@ def _resolve_runtime_options(
     return {
         "manifest": manifest or settings.manifest,
         "target": target or settings.target,
-        "system_name": system_name or settings.system or detect_system(),
-        "architecture": architecture or settings.architecture or detect_architecture(),
+        "system_name": system_name or settings.system or platforms.detect_system(),
+        "architecture": architecture
+        or settings.architecture
+        or platforms.detect_architecture(),
         "install_root": install_root or settings.install_root,
         "healthcheck": settings.healthcheck if healthcheck is None else healthcheck,
     }
@@ -469,81 +459,6 @@ def _render_plan(
     common.console.print(table)
 
 
-def _container_name_for_target(target: str) -> str:
-    """Return the deterministic test-container name for one target."""
-    return f"dev-fortress-{target}-test"
-
-
-def _container_host_ssh_target_name(target: str) -> str | None:
-    """Return the default host-target name for one SSH-capable disposable target."""
-    container_target = CONTAINER_TARGETS.get(target)
-    if container_target is None:
-        return None
-    return container_target.ssh_host_target_name
-
-
-def _container_target_for_host_ssh_target_name(host_target_name: str) -> str | None:
-    """Return the disposable container target for one SSH host-target name."""
-    for target in KNOWN_CONTAINER_TARGETS:
-        if _container_host_ssh_target_name(target) == host_target_name:
-            return target
-    return None
-
-
-def _container_host_ssh_port(target: str) -> int | None:
-    """Return the forwarded host SSH port for one SSH-capable disposable target."""
-    container_target = CONTAINER_TARGETS.get(target)
-    if container_target is None:
-        return None
-    return container_target.ssh_host_port
-
-
-def _container_host_ssh_public_key_path(target: str) -> Path | None:
-    """Return the managed public key path for one SSH-capable disposable target."""
-    host_target_name = _container_host_ssh_target_name(target)
-    if host_target_name is None:
-        return None
-    return (
-        common.dev_fortress_state_root()
-        / "ssh"
-        / host_target_name
-        / f"{ssh.managed_ssh_key_basename()}.pub"
-    )
-
-
-def _require_supported_container_architecture(target: str) -> bool:
-    """Report whether one container target supports the host architecture.
-
-    Args:
-        target: Container target name, for example ``arch``.
-
-    Returns:
-        True when the build may proceed, otherwise False after printing an
-        actionable error.
-    """
-    container_target = CONTAINER_TARGETS.get(target)
-    architecture = detect_architecture()
-    if container_target is None or container_target.supports_architecture(architecture):
-        return True
-
-    supported = ", ".join(container_target.architectures)
-    common.console.print(
-        f"[red]unsupported architecture for {target}:[/red] {architecture} "
-        f"(supported: {supported}). Use another container target on this host."
-    )
-    return False
-
-
-def _dockerfile_for_target(target: str) -> Path:
-    """Return the repo-local Dockerfile path for one known target."""
-    return common.repo_root() / "containers" / target / "Dockerfile"
-
-
-def _image_tag_for_target(target: str) -> str:
-    """Return the deterministic local image tag for one target."""
-    return f"dev-container-fortress:{target}-test"
-
-
 def _dev_fortress_completion_root() -> Path:
     """Return the XDG-managed directory root for Dev Fortress completion artifacts."""
     xdg_data_home = Path(
@@ -560,88 +475,6 @@ def _completion_directory(shell_name: str) -> Path:
 def _completion_output_path(shell_name: str, *, command_name: str = "ft") -> Path:
     """Return the installed completion artifact path for one command and shell."""
     return _completion_directory(shell_name) / f"_{command_name}"
-
-
-def _default_shell_config_stage_dir() -> Path:
-    """Return the repo-local staging directory used for local shell-config builds."""
-    return common.repo_root() / ".local" / "sources" / "shell-config"
-
-
-def _require_supported_shell_config_source(source: str) -> str:
-    """Validate one shell-config source mode for container builds."""
-    if source not in SUPPORTED_SHELL_CONFIG_SOURCES:
-        supported = ", ".join(SUPPORTED_SHELL_CONFIG_SOURCES)
-        raise typer.BadParameter(
-            f"unsupported shell-config source: {source!r} (supported: {supported})",
-            param_hint="--shell-config-source",
-        )
-    return source
-
-
-def _relative_build_context_path(path: Path) -> str:
-    """Return one repo-relative path suitable for the Docker build-context mount.
-
-    The repo's ``.dockerignore`` admits only ``.local/`` for operator-supplied
-    build inputs, so the path must live there.
-
-    Args:
-        path: The staging path, absolute or relative to the working directory.
-
-    Returns:
-        The path relative to the repo root, in POSIX form.
-
-    Raises:
-        typer.BadParameter: If the path is outside the repo's ``.local/``.
-    """
-    resolved_path = path.resolve()
-    build_inputs_root = (common.repo_root() / ".local").resolve()
-    try:
-        resolved_path.relative_to(build_inputs_root)
-    except ValueError as error:
-        raise typer.BadParameter(
-            "local shell-config staging path must live under the "
-            "dev-container-fortress repo's .local/ directory, the only build "
-            "input path that .dockerignore admits",
-            param_hint="--shell-config-local-dir",
-        ) from error
-    return resolved_path.relative_to(common.repo_root().resolve()).as_posix()
-
-
-def _stage_local_shell_config(source_path: Path, destination_path: Path) -> Path:
-    """Stage one local shell-config checkout into the repo build context."""
-    resolved_source = source_path.resolve()
-    if not resolved_source.is_absolute():
-        raise typer.BadParameter(
-            "local shell-config source path must be absolute",
-            param_hint="--shell-config-stage-from",
-        )
-    if not resolved_source.is_dir():
-        raise typer.BadParameter(
-            f"local shell-config source does not exist: {resolved_source}",
-            param_hint="--shell-config-stage-from",
-        )
-    if not (resolved_source / "scripts" / "csm").is_file():
-        raise typer.BadParameter(
-            f"local shell-config source does not look like a shell-config checkout: {resolved_source}",
-            param_hint="--shell-config-stage-from",
-        )
-
-    resolved_destination = destination_path.resolve()
-    resolved_destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(resolved_destination, ignore_errors=True)
-    shutil.copytree(
-        resolved_source,
-        resolved_destination,
-        ignore=shutil.ignore_patterns(
-            ".git",
-            ".cache",
-            ".local",
-            ".zsh_history",
-            ".DS_Store",
-            "__pycache__",
-        ),
-    )
-    return resolved_destination
 
 
 def _require_supported_completion_shell(shell_name: str) -> str:
@@ -696,17 +529,6 @@ _ft_completion() {
 
 compdef _ft_completion ft
 """
-
-
-def _default_host_config_path() -> Path:
-    """Return the default XDG-aligned host-target config path."""
-    xdg_config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return xdg_config_home / "dev-container-fortress" / "hosts.toml"
-
-
-def _example_host_config_path() -> Path:
-    """Return the repo-local example host-target manifest path."""
-    return common.repo_root() / "ft" / "targets" / "hosts.example.toml"
 
 
 def _workspace_profile_manifest_path() -> Path:
@@ -1407,7 +1229,7 @@ def _validate_workspace_auth_runtime(
     ]
 
     for check_name, command in runtime_checks:
-        ok, output = _shell_text(container_name, command)
+        ok, output = containers.shell_text(container_name, command)
         normalized_output = common.last_non_empty_line(output)
         if check_name == "browser_helper":
             passed = ok and normalized_output == "ready"
@@ -1451,7 +1273,9 @@ def _validate_workspace_auth_runtime(
             success = False
 
     for command_name in _workspace_layer_command_checks(profile):
-        ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
+        ok, output = containers.shell_text(
+            container_name, f"command -v -- '{command_name}'"
+        )
         normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok else "FAIL",
@@ -1471,7 +1295,7 @@ def _validate_workspace_auth_runtime(
                 "glab auth status >/dev/null 2>&1 && print -r -- logged-in || print -r -- not-logged-in",
             ),
         ):
-            ok, output = _shell_text(container_name, command)
+            ok, output = containers.shell_text(container_name, command)
             normalized_output = common.last_non_empty_line(output)
             add_result(
                 stat="OK" if ok and normalized_output == "logged-in" else "INFO",
@@ -1507,7 +1331,7 @@ def _validate_workspace_auth_runtime(
                 "present",
             ),
         ):
-            ok, output = _shell_text(container_name, command)
+            ok, output = containers.shell_text(container_name, command)
             normalized_output = common.last_non_empty_line(output)
             add_result(
                 stat="OK" if ok and normalized_output == expected else "INFO",
@@ -1525,7 +1349,7 @@ def _validate_workspace_auth_runtime(
                 "or equivalent non-localhost flows when available"
             ),
         )
-        ok, output = _shell_text(
+        ok, output = containers.shell_text(
             container_name,
             (
                 'if [ -d "${HOME}/.azure" ] && [ "$(ls -A "${HOME}/.azure" 2>/dev/null)" ]; '
@@ -1541,7 +1365,7 @@ def _validate_workspace_auth_runtime(
 
     if "secrets" in profile.tool_layers:
         for check in run_secret_readiness_checks(
-            lambda command: _shell_text(container_name, command)
+            lambda command: containers.shell_text(container_name, command)
         ):
             add_result(
                 stat=check["stat"],
@@ -1675,7 +1499,7 @@ def _init_test_workspace_secrets(
             'command find "${HOME}/.gnupg" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +',
             'command find "${HOME}/.password-store" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +',
         ):
-            ok, output = _shell_text(container_name, cleanup_command)
+            ok, output = containers.shell_text(container_name, cleanup_command)
             if not ok:
                 add_result(
                     stat="FAIL",
@@ -1689,7 +1513,7 @@ def _init_test_workspace_secrets(
                     "checks": checks,
                 }
 
-    ok, output = _shell_text(
+    ok, output = containers.shell_text(
         container_name,
         _workspace_secrets_disposable_bootstrap_command(),
     )
@@ -1792,7 +1616,7 @@ def _validate_workspace_profile(
         )
 
     for check_name, command, expected in shell_checks:
-        ok, output = _shell_text(container_name, command)
+        ok, output = containers.shell_text(container_name, command)
         if not ok:
             add_result(stat="FAIL", check=check_name, detail=output)
             success = False
@@ -1816,7 +1640,7 @@ def _validate_workspace_profile(
         success = success and passed
 
     for check_name, command in WORKSPACE_TOOLCHAIN_CHECKS:
-        ok, output = _shell_text(container_name, command)
+        ok, output = containers.shell_text(container_name, command)
         add_result(
             stat="OK" if ok else "FAIL",
             check=check_name,
@@ -1827,7 +1651,9 @@ def _validate_workspace_profile(
         success = success and ok
 
     for command_name in _workspace_layer_command_checks(profile):
-        ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
+        ok, output = containers.shell_text(
+            container_name, f"command -v -- '{command_name}'"
+        )
         normalized_output = common.last_non_empty_line(output)
         add_result(
             stat="OK" if ok else "FAIL",
@@ -1837,9 +1663,11 @@ def _validate_workspace_profile(
         success = success and ok
 
     # `ft workspace up` records the options it installed in the container.
-    _, output = _shell_text(container_name, f'print -r -- "${{{OPTIONS_ENV}:-}}"')
+    _, output = containers.shell_text(
+        container_name, f'print -r -- "${{{OPTIONS_ENV}:-}}"'
+    )
     if "claude-code" in common.last_non_empty_line(output).split(","):
-        ok, output = _shell_text(container_name, "claude --version")
+        ok, output = containers.shell_text(container_name, "claude --version")
         add_result(
             stat="OK" if ok else "FAIL",
             check="claude_code",
@@ -1902,116 +1730,6 @@ def _render_workspace_status(profile_names: list[str]) -> None:
         )
 
     common.console.print(table)
-
-
-def _configured_host_config_path(config_path: Path | None) -> Path:
-    """Return the resolved host-target config path for the current invocation."""
-    if config_path is not None:
-        return config_path
-    settings = FtSettings()
-    if settings.host_config is not None:
-        return settings.host_config
-    return _default_host_config_path()
-
-
-def _load_host_target_manifest(
-    config_path: Path | None = None,
-) -> tuple[Path, HostTargetManifest]:
-    """Load and validate the configured host-target manifest."""
-    if config_path is None:
-        settings = FtSettings()
-        if settings.host_config is None:
-            example_path = _example_host_config_path()
-            default_path = _default_host_config_path()
-            base_manifest: HostTargetManifest | None = None
-            if example_path.is_file():
-                with example_path.open("rb") as handle:
-                    base_manifest = HostTargetManifest.model_validate(
-                        tomllib.load(handle)
-                    )
-            if default_path.is_file():
-                with default_path.open("rb") as handle:
-                    user_manifest = HostTargetManifest.model_validate(
-                        tomllib.load(handle)
-                    )
-                merged_manifest = _upsert_host_targets(
-                    base_manifest, user_manifest.targets
-                )
-                return default_path, merged_manifest
-            if base_manifest is not None:
-                return example_path, base_manifest
-
-    resolved_path = _configured_host_config_path(config_path)
-    if not resolved_path.is_file():
-        raise typer.BadParameter(
-            (
-                f"host target config not found: {resolved_path}. "
-                f"Start from {_example_host_config_path()}."
-            ),
-            param_hint="--config",
-        )
-
-    with resolved_path.open("rb") as handle:
-        manifest_data = tomllib.load(handle)
-    return resolved_path, HostTargetManifest.model_validate(manifest_data)
-
-
-def _load_optional_host_target_manifest(
-    config_path: Path | None = None,
-) -> tuple[Path, HostTargetManifest | None]:
-    """Load a host-target manifest when present, otherwise return the resolved path."""
-    resolved_path = _configured_host_config_path(config_path)
-    if not resolved_path.is_file():
-        return resolved_path, None
-    with resolved_path.open("rb") as handle:
-        manifest_data = tomllib.load(handle)
-    return resolved_path, HostTargetManifest.model_validate(manifest_data)
-
-
-def _host_target_manifest_toml(manifest: HostTargetManifest) -> str:
-    """Render a host-target manifest in a small deterministic TOML shape."""
-    lines: list[str] = []
-    for index, target in enumerate(manifest.targets):
-        if index > 0:
-            lines.append("")
-        lines.append("[[targets]]")
-        lines.append(f"name = {common.toml_quote(target.name)}")
-        lines.append(f"kind = {common.toml_quote(target.kind)}")
-        if target.connection != "ssh":
-            lines.append(f"connection = {common.toml_quote(target.connection)}")
-        if target.host is not None:
-            lines.append(f"host = {common.toml_quote(target.host)}")
-        if target.user is not None:
-            lines.append(f"user = {common.toml_quote(target.user)}")
-        if target.port != 22:
-            lines.append(f"port = {target.port}")
-        if target.auth_method != "ssh_key":
-            lines.append(f"auth_method = {common.toml_quote(target.auth_method)}")
-        if target.ssh_key_name is not None:
-            lines.append(f"ssh_key_name = {common.toml_quote(target.ssh_key_name)}")
-        if target.ansible_python_interpreter is not None:
-            lines.append(
-                "ansible_python_interpreter = "
-                f"{common.toml_quote(target.ansible_python_interpreter)}"
-            )
-        lines.append(f"tags = {common.toml_inline_list(target.tags)}")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def _upsert_host_targets(
-    existing_manifest: HostTargetManifest | None,
-    imported_targets: list[HostTargetDefinition],
-) -> HostTargetManifest:
-    """Upsert imported targets into an existing manifest by target name."""
-    merged_targets: list[HostTargetDefinition] = []
-    imported_by_name = {target.name: target for target in imported_targets}
-    if existing_manifest is not None:
-        for target in existing_manifest.targets:
-            replacement = imported_by_name.pop(target.name, None)
-            merged_targets.append(replacement or target)
-    merged_targets.extend(imported_by_name[name] for name in sorted(imported_by_name))
-    return HostTargetManifest.model_validate({"targets": merged_targets})
 
 
 def _default_disposable_ubuntu_terraform_dir() -> Path:
@@ -2267,11 +1985,15 @@ def _import_terraform_host_targets(
 ) -> dict[str, object]:
     """Import Terraform-emitted host targets into the configured hosts.toml."""
     imported_manifest = _terraform_host_target_manifest(terraform_dir)
-    resolved_path, existing_manifest = _load_optional_host_target_manifest(config_path)
-    merged_manifest = _upsert_host_targets(existing_manifest, imported_manifest.targets)
+    resolved_path, existing_manifest = hosts.load_optional_host_target_manifest(
+        config_path
+    )
+    merged_manifest = hosts.upsert_host_targets(
+        existing_manifest, imported_manifest.targets
+    )
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
     resolved_path.write_text(
-        _host_target_manifest_toml(merged_manifest), encoding="utf-8"
+        hosts.host_target_manifest_toml(merged_manifest), encoding="utf-8"
     )
     return {
         "config": str(resolved_path),
@@ -2279,48 +2001,6 @@ def _import_terraform_host_targets(
         "imported_targets": [target.name for target in imported_manifest.targets],
         "total_targets": len(merged_manifest.targets),
     }
-
-
-def _resolve_host_targets(
-    selector: str, manifest: HostTargetManifest
-) -> list[HostTargetDefinition]:
-    """Resolve one exact, wildcard, or all-style host target selector."""
-    targets_by_name = manifest.by_name()
-    names = list(targets_by_name)
-    if selector == "all":
-        return [targets_by_name[name] for name in names]
-    if selector in targets_by_name:
-        return [targets_by_name[selector]]
-
-    matches = [
-        targets_by_name[name] for name in names if fnmatch.fnmatch(name, selector)
-    ]
-    if matches:
-        return matches
-
-    supported = ", ".join(names)
-    raise typer.BadParameter(
-        f"selector {selector!r} matched no known host targets (supported: {supported})",
-        param_hint="target",
-    )
-
-
-def _resolve_bootstrap_options(explicit: list[str] | None) -> OptionSelection:
-    """Resolve optional bootstrap components, reporting bad input as a CLI error.
-
-    Args:
-        explicit: ``--options`` values, or ``None`` when not given.
-
-    Returns:
-        The resolved selection.
-
-    Raises:
-        typer.BadParameter: When any source names unknown options.
-    """
-    try:
-        return resolve_options(explicit)
-    except ValueError as error:
-        raise typer.BadParameter(str(error), param_hint="--options") from error
 
 
 def _interactive_select_host_targets(
@@ -2566,24 +2246,6 @@ def _interactive_multi_select(
     return app.run()
 
 
-def _resolve_single_host_target(
-    selector: str,
-    manifest: HostTargetManifest,
-    *,
-    command_name: str,
-) -> HostTargetDefinition:
-    """Resolve exactly one host target for non-fan-out host commands."""
-    resolved_targets = _resolve_host_targets(selector, manifest)
-    if len(resolved_targets) == 1:
-        return resolved_targets[0]
-
-    raise typer.BadParameter(
-        f"{command_name} requires exactly one target, but {selector!r} matched "
-        f"{', '.join(target.name for target in resolved_targets)}",
-        param_hint="target",
-    )
-
-
 def _interactive_select_single_host_target(
     targets: list[HostTargetDefinition], *, command_name: str
 ) -> HostTargetDefinition:
@@ -2598,38 +2260,13 @@ def _interactive_select_single_host_target(
     )
 
 
-def _seed_host_target_for_name(
-    target_name: str,
-    seed_config_path: Path,
-) -> HostTargetDefinition:
-    """Return one seed host target definition for managed key generation."""
-    _, manifest = _load_host_target_manifest(seed_config_path)
-    return _resolve_single_host_target(
-        target_name,
-        manifest,
-        command_name="infra aws-disposable-ubuntu",
-    )
-
-
-def _ensure_managed_ssh_public_key_for_name(
-    target_name: str,
-    seed_config_path: Path,
-) -> Path:
-    """Ensure the managed SSH public key exists for one future host target name."""
-    target = _seed_host_target_for_name(target_name, seed_config_path)
-    ssh.ensure_managed_host_ssh_key(target)
-    public_key_path = ssh.host_ssh_public_key_path(target)
-    assert public_key_path is not None
-    return public_key_path
-
-
 def _terraform_env_for_disposable_ubuntu(
     *,
     target_name: str,
     seed_config_path: Path,
 ) -> dict[str, str]:
     """Build the Terraform environment for the disposable Ubuntu stack."""
-    public_key_path = _ensure_managed_ssh_public_key_for_name(
+    public_key_path = hosts.ensure_managed_ssh_public_key_for_name(
         target_name, seed_config_path
     )
     public_key_text = public_key_path.read_text(encoding="utf-8").strip()
@@ -2803,7 +2440,7 @@ def _init_deploy_checkouts(
             f"target {target.name!r} does not use ssh transport",
             param_hint="target",
         )
-    if not _ensure_host_target_runtime_ready(target):
+    if not hosts.ensure_host_target_runtime_ready(target):
         common.console.print(
             f"failed to prepare runtime for {target.name} before deploy"
         )
@@ -2880,7 +2517,7 @@ def _sync_deploy_checkouts(
     if shutil.which("rsync") is None:
         common.console.print("rsync not found in PATH")
         raise typer.Exit(code=1)
-    if not _ensure_host_target_runtime_ready(target):
+    if not hosts.ensure_host_target_runtime_ready(target):
         common.console.print(
             f"failed to prepare runtime for {target.name} before deploy"
         )
@@ -2955,7 +2592,7 @@ def _deploy_exec_command(
             f"target {target.name!r} does not use ssh transport",
             param_hint="target",
         )
-    if not _ensure_host_target_runtime_ready(target):
+    if not hosts.ensure_host_target_runtime_ready(target):
         common.console.print(
             f"failed to prepare runtime for {target.name} before deploy"
         )
@@ -2966,1119 +2603,6 @@ def _deploy_exec_command(
         f"cd {common.remote_shell_quote(remote_dev_path)} && {inner_command}"
     )
     return _run_deploy_remote_command(target, shell_command)
-
-
-def _ssh_single_host_target(
-    target: HostTargetDefinition, remote_command: list[str] | None = None
-) -> int:
-    """Open an SSH session, or run one remote command, on one host target.
-
-    Args:
-        target: The configured SSH host target.
-        remote_command: Optional command and arguments to run instead of an
-            interactive shell. They are quoted into one remote command line,
-            so arguments with spaces survive the remote shell.
-
-    Returns:
-        The SSH exit code, which is the remote command's when one ran.
-    """
-    if not _ensure_host_target_runtime_ready(target):
-        common.console.print(f"failed to prepare runtime for {target.name} before SSH")
-        return 1
-    command = ssh.host_ssh_command(target)
-    if remote_command:
-        command.append(shlex.join(remote_command))
-    return common.run_streaming_command(command).returncode
-
-
-def _ensure_host_target_runtime_ready(target: HostTargetDefinition) -> bool:
-    """Ensure any target-specific runtime prerequisites exist before SSH operations."""
-    if target.kind != "docker":
-        return True
-    container_target = _container_target_for_host_ssh_target_name(target.name)
-    if container_target is None:
-        return True
-    if not _ensure_container_target_running(container_target):
-        return False
-    return ssh.wait_for_target_ssh_service(target)
-
-
-def _host_playbook_path() -> Path:
-    """Return the repo-local host bootstrap playbook path."""
-    return common.repo_root() / "ansible" / "playbooks" / "host.yml"
-
-
-def _ansible_config_path() -> Path:
-    """Return the repo-local Ansible configuration path."""
-    return common.repo_root() / "ansible" / "ansible.cfg"
-
-
-def _host_option_vars(option_names: tuple[str, ...]) -> dict[str, bool | str]:
-    """Return the inventory variables for a selection of host options.
-
-    Args:
-        option_names: Validated option names.
-
-    Returns:
-        The option catalog's variables, plus, in developer mode, the sibling
-        shell-config clone that ``ft workspace`` mounts too.
-    """
-    variables = option_ansible_vars(option_names)
-    if DEVELOPER_MODE_OPTION in option_names:
-        variables["dev_container_fortress_shell_config_developer_dir"] = str(
-            common.repo_root().parent / "shell-config"
-        )
-    return variables
-
-
-def _bootstrap_host_targets(
-    targets: list[HostTargetDefinition],
-    *,
-    ensure_ssh_keys: bool,
-    check: bool,
-    ask_become_pass: bool,
-    options: OptionSelection | None = None,
-    mode: str = "host",
-) -> int:
-    """Run the host bootstrap playbook for one or more configured targets.
-
-    Args:
-        targets: Host targets to bootstrap.
-        ensure_ssh_keys: Whether to create managed SSH keys instead of running Ansible.
-        check: Whether to run Ansible in check mode.
-        ask_become_pass: Whether to pass ``-K`` to ``ansible-playbook``.
-        options: Optional components to enable; resolved from the environment
-            and saved config when omitted.
-        mode: ``host`` for the full workstation, or ``workspace`` for the
-            bootstrap floor plus Docker.
-
-    Returns:
-        Process exit code from the underlying bootstrap action.
-    """
-    return int(
-        _bootstrap_host_targets_with_result(
-            targets,
-            ensure_ssh_keys=ensure_ssh_keys,
-            check=check,
-            ask_become_pass=ask_become_pass,
-            capture_recap=False,
-            options=options,
-            mode=mode,
-        )["returncode"]
-    )
-
-
-def _bootstrap_host_targets_with_result(
-    targets: list[HostTargetDefinition],
-    *,
-    ensure_ssh_keys: bool,
-    check: bool,
-    ask_become_pass: bool,
-    capture_recap: bool,
-    options: OptionSelection | None = None,
-    mode: str = "host",
-) -> dict[str, object]:
-    """Run the host bootstrap playbook and return execution metadata.
-
-    Args:
-        targets: Host targets to bootstrap.
-        ensure_ssh_keys: Whether to create managed SSH keys instead of running Ansible.
-        check: Whether to run Ansible in check mode.
-        ask_become_pass: Whether to pass ``-K`` to ``ansible-playbook``.
-        capture_recap: Whether to parse ``PLAY RECAP`` counters from the Ansible log.
-        options: Optional components to enable; resolved from the environment
-            and saved config when omitted.
-        mode: ``host`` for the full workstation, or ``workspace`` for the
-            bootstrap floor plus Docker.
-
-    Returns:
-        Execution metadata containing the bootstrap exit code and any parsed recap.
-    """
-    playbook_path = _host_playbook_path()
-    ansible_config_path = _ansible_config_path()
-    if not playbook_path.is_file():
-        common.console.print(f"missing playbook: {playbook_path}")
-        return {"returncode": 1, "target_recaps": {}}
-    if not ansible_config_path.is_file():
-        common.console.print(f"missing ansible config: {ansible_config_path}")
-        return {"returncode": 1, "target_recaps": {}}
-    if shutil.which("ansible-playbook") is None:
-        common.console.print("ansible-playbook not found in PATH")
-        return {"returncode": 1, "target_recaps": {}}
-
-    for target in targets:
-        key_path = ssh.host_ssh_private_key_path(target)
-        if key_path is None:
-            continue
-        if ensure_ssh_keys:
-            created, ensured_path = ssh.ensure_managed_host_ssh_key(target)
-            if created:
-                common.console.print(f"generated ssh key: {ensured_path}")
-            continue
-        if not key_path.exists():
-            common.console.print(
-                f"missing managed ssh key for {target.name}: {key_path}. "
-                f"Run `ft host ssh-key {target.name}` or use --ensure-ssh-keys."
-            )
-            return {"returncode": 1, "target_recaps": {}}
-
-    selection = options if options is not None else _resolve_bootstrap_options(None)
-    option_names = selection.names
-    if mode == "workspace" and option_names:
-        # The optional components are workstation extras, which a thin host
-        # does not install.
-        common.console.print(
-            f"options: skipping {', '.join(option_names)} in workspace mode",
-            highlight=False,
-        )
-        option_names = ()
-    else:
-        common.console.print(
-            f"options: {', '.join(option_names) or 'none'} ({selection.source})",
-            highlight=False,
-        )
-    inventory = _build_host_inventory(
-        targets,
-        {"dev_container_fortress_host_mode": mode, **_host_option_vars(option_names)},
-    )
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", suffix=".yml", delete=False
-    ) as handle:
-        handle.write(common.yaml_dump(inventory))
-        inventory_path = Path(handle.name)
-
-    command = ["ansible-playbook", "-i", str(inventory_path), str(playbook_path)]
-    if ask_become_pass:
-        command.append("-K")
-    if check:
-        command.append("--check")
-    ansible_env = os.environ.copy()
-    ansible_env["ANSIBLE_CONFIG"] = str(ansible_config_path)
-    log_path: Path | None = None
-    if capture_recap:
-        with tempfile.NamedTemporaryFile(suffix=".log", delete=False) as log_handle:
-            log_path = Path(log_handle.name)
-        ansible_env["ANSIBLE_LOG_PATH"] = str(log_path)
-
-    try:
-        result = common.run_streaming_command(command, env=ansible_env)
-        target_recaps: dict[str, dict[str, int]] = {}
-        if capture_recap and log_path is not None and log_path.exists():
-            target_recaps = _parse_ansible_play_recap(
-                log_path.read_text(encoding="utf-8", errors="replace")
-            )
-        return {"returncode": result.returncode, "target_recaps": target_recaps}
-    finally:
-        inventory_path.unlink(missing_ok=True)
-        if log_path is not None:
-            log_path.unlink(missing_ok=True)
-
-
-def _probe_ssh_target(target: HostTargetDefinition) -> tuple[bool, str]:
-    """Attempt a small non-interactive SSH probe for one configured target."""
-    key_path = ssh.host_ssh_private_key_path(target)
-    if key_path is None:
-        return False, "target does not use a managed ssh key"
-    known_hosts_path = ssh.refresh_managed_known_host(target)
-    command = [
-        "ssh",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=5",
-        "-i",
-        str(key_path),
-        "-p",
-        str(target.port),
-        f"{target.user}@{target.host}",
-        "true",
-    ]
-    if known_hosts_path is not None:
-        command[5:5] = [
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            f"UserKnownHostsFile={known_hosts_path}",
-        ]
-    result = common.run_command(command)
-    if result.returncode == 0:
-        return True, "ssh probe succeeded"
-    return False, common.last_non_empty_line(
-        result.stderr or result.stdout
-    ) or "ssh probe failed"
-
-
-def _host_zsh_text(
-    target: HostTargetDefinition,
-    shell_command: str,
-    *,
-    known_hosts_path: Path | None = None,
-) -> tuple[bool, str]:
-    """Run one zsh login command on a local or SSH host target."""
-    if target.connection == "local":
-        result = common.run_command(["zsh", "-ilc", shell_command])
-    else:
-        key_path = ssh.host_ssh_private_key_path(target)
-        if key_path is None or not key_path.is_file():
-            return False, f"missing managed ssh key for {target.name}: {key_path}"
-        if shutil.which("ssh") is None:
-            return False, "ssh not found in PATH"
-        command = [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=5",
-            "-i",
-            str(key_path),
-            "-p",
-            str(target.port),
-            f"{target.user}@{target.host}",
-            f"zsh -ilc {shlex.quote(shell_command)}",
-        ]
-        if known_hosts_path is not None:
-            command[5:5] = [
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                f"UserKnownHostsFile={known_hosts_path}",
-            ]
-        result = common.run_command(command)
-    if result.returncode == 0:
-        return True, result.stdout.strip()
-    return False, (result.stderr or result.stdout).strip()
-
-
-def _validate_host_secrets_target(target: HostTargetDefinition) -> dict[str, object]:
-    """Validate GPG/pass readiness for one configured host target."""
-    checks: list[dict[str, str]] = []
-    known_hosts_path: Path | None = None
-
-    def add_result(*, stat: str, check: str, detail: str) -> None:
-        checks.append({"stat": stat, "check": check, "detail": detail})
-
-    if target.connection == "ssh":
-        if not _ensure_host_target_runtime_ready(target):
-            add_result(
-                stat="FAIL",
-                check="runtime",
-                detail="failed to prepare target runtime before secrets validation",
-            )
-            return {"target": target.name, "success": False, "checks": checks}
-        key_path = ssh.host_ssh_private_key_path(target)
-        if key_path is None or not key_path.is_file():
-            add_result(
-                stat="FAIL",
-                check="ssh_key",
-                detail=f"missing managed ssh key for {target.name}: {key_path}",
-            )
-            return {"target": target.name, "success": False, "checks": checks}
-        try:
-            known_hosts_path = ssh.refresh_managed_known_host(target)
-        except typer.Exit:
-            add_result(
-                stat="FAIL",
-                check="known_hosts",
-                detail="failed to refresh managed known_hosts entry",
-            )
-            return {"target": target.name, "success": False, "checks": checks}
-
-    probe_ok, probe_output = _host_zsh_text(
-        target,
-        "print -r -- dev-fortress-zsh-ready",
-        known_hosts_path=known_hosts_path,
-    )
-    if not probe_ok:
-        add_result(
-            stat="FAIL",
-            check="zsh_login",
-            detail=probe_output or "zsh login probe failed",
-        )
-        return {"target": target.name, "success": False, "checks": checks}
-    add_result(
-        stat="OK", check="zsh_login", detail=common.last_non_empty_line(probe_output)
-    )
-
-    for check in run_secret_readiness_checks(
-        lambda command: _host_zsh_text(
-            target,
-            command,
-            known_hosts_path=known_hosts_path,
-        )
-    ):
-        add_result(
-            stat=check["stat"],
-            check=check["check"],
-            detail=check["detail"],
-        )
-
-    return {
-        "target": target.name,
-        "success": all(check["stat"] != "FAIL" for check in checks),
-        "checks": checks,
-    }
-
-
-def _validate_host_secrets_targets(
-    targets: list[HostTargetDefinition],
-) -> dict[str, object]:
-    """Validate host-side secrets readiness across one or more targets."""
-    reports = [_validate_host_secrets_target(target) for target in targets]
-    return {
-        "success": all(bool(report["success"]) for report in reports),
-        "targets": [target.name for target in targets],
-        "reports": reports,
-    }
-
-
-def _build_host_doctor_report(
-    targets: list[HostTargetDefinition],
-    *,
-    config_path: Path,
-    probe: bool,
-) -> dict[str, object]:
-    """Build a structured readiness report for configured host targets."""
-    overall_success = True
-    host_checks: list[dict[str, str]] = []
-    target_checks: list[dict[str, str]] = []
-
-    host_checks.append(
-        {
-            "stat": "OK",
-            "check": "host_config",
-            "detail": str(config_path),
-        }
-    )
-
-    ansible_playbook = shutil.which("ansible-playbook")
-    host_checks.append(
-        {
-            "stat": "OK" if ansible_playbook else "FAIL",
-            "check": "ansible_playbook",
-            "detail": ansible_playbook or "ansible-playbook not found in PATH",
-        }
-    )
-    overall_success = overall_success and bool(ansible_playbook)
-
-    ssh_command = shutil.which("ssh")
-    if any(target.connection == "ssh" for target in targets):
-        host_checks.append(
-            {
-                "stat": "OK" if ssh_command else "FAIL",
-                "check": "ssh_client",
-                "detail": ssh_command or "ssh not found in PATH",
-            }
-        )
-        overall_success = overall_success and bool(ssh_command)
-
-    for target in targets:
-        if target.connection == "local":
-            target_checks.append(
-                {
-                    "stat": "OK",
-                    "check": f"{target.name}_connection",
-                    "detail": "local target uses ansible_connection=local",
-                }
-            )
-            continue
-
-        key_path = ssh.host_ssh_private_key_path(target)
-        key_present = key_path is not None and key_path.exists()
-        target_checks.append(
-            {
-                "stat": "OK" if key_present else "FAIL",
-                "check": f"{target.name}_ssh_key",
-                "detail": str(key_path) if key_present else f"missing {key_path}",
-            }
-        )
-        overall_success = overall_success and key_present
-
-        if not probe:
-            target_checks.append(
-                {
-                    "stat": "WARN",
-                    "check": f"{target.name}_ssh_probe",
-                    "detail": "skipped (use --probe to test SSH reachability)",
-                }
-            )
-            continue
-        if not ssh_command or not key_present:
-            target_checks.append(
-                {
-                    "stat": "FAIL",
-                    "check": f"{target.name}_ssh_probe",
-                    "detail": "probe skipped because ssh client or key is missing",
-                }
-            )
-            overall_success = False
-            continue
-        if not _ensure_host_target_runtime_ready(target):
-            target_checks.append(
-                {
-                    "stat": "FAIL",
-                    "check": f"{target.name}_runtime",
-                    "detail": "failed to prepare target runtime before SSH probe",
-                }
-            )
-            overall_success = False
-            continue
-
-        probe_ok, probe_detail = _probe_ssh_target(target)
-        target_checks.append(
-            {
-                "stat": "OK" if probe_ok else "FAIL",
-                "check": f"{target.name}_ssh_probe",
-                "detail": probe_detail,
-            }
-        )
-        overall_success = overall_success and probe_ok
-
-    if not ansible_playbook:
-        next_step = "install Ansible, then rerun `ft host doctor`."
-    elif any(
-        check["stat"] == "FAIL" and check["check"].endswith("_ssh_key")
-        for check in target_checks
-    ):
-        next_step = "generate missing keys with `ft host ssh-key <target>` or rerun with `ft host bootstrap --ensure-ssh-keys`."
-    elif probe and any(
-        check["stat"] == "FAIL" and check["check"].endswith("_ssh_probe")
-        for check in target_checks
-    ):
-        next_step = "verify SSH reachability, host addresses, and remote authorized_keys before rerunning `ft host doctor --probe`."
-    else:
-        next_step = "use `ft host bootstrap <target>` when the target looks ready."
-
-    return {
-        "success": overall_success,
-        "config": str(config_path),
-        "targets": [target.name for target in targets],
-        "probe": probe,
-        "host_checks": host_checks,
-        "target_checks": target_checks,
-        "next_step": next_step,
-    }
-
-
-def _run_host_doctor(
-    targets: list[HostTargetDefinition],
-    *,
-    config_path: Path,
-    probe: bool,
-    json_output: bool,
-) -> bool:
-    """Render one host readiness report for humans or agentic callers."""
-    report = _build_host_doctor_report(targets, config_path=config_path, probe=probe)
-    if json_output:
-        common.json_dump(report)
-        return bool(report["success"])
-
-    common.console.print("[bold]host checks[/bold]")
-    common.console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report["host_checks"]:
-        common.emit_validation_result(
-            stat=str(check["stat"]),
-            check=str(check["check"]),
-            detail=str(check["detail"]),
-        )
-
-    common.console.print("[bold]target checks[/bold]")
-    common.console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report["target_checks"]:
-        common.emit_validation_result(
-            stat=str(check["stat"]),
-            check=str(check["check"]),
-            detail=str(check["detail"]),
-        )
-
-    common.console.print(f"next: {report['next_step']}")
-    return bool(report["success"])
-
-
-def _validate_host_target(
-    target: HostTargetDefinition,
-    *,
-    config_path: Path,
-    json_output: bool,
-    ask_become_pass: bool,
-) -> bool:
-    """Run the standard doctor/bootstrap convergence loop for one host target."""
-    results: list[dict[str, object]] = []
-    success = _run_host_doctor(
-        [target], config_path=config_path, probe=True, json_output=json_output
-    )
-    results.append({"step": "doctor_probe", "success": success})
-
-    if success:
-        success = (
-            _bootstrap_host_targets(
-                [target],
-                ensure_ssh_keys=False,
-                check=True,
-                ask_become_pass=ask_become_pass,
-            )
-            == 0
-        )
-        results.append({"step": "bootstrap_check", "success": success})
-
-    if success:
-        success = (
-            _bootstrap_host_targets(
-                [target],
-                ensure_ssh_keys=False,
-                check=False,
-                ask_become_pass=ask_become_pass,
-            )
-            == 0
-        )
-        results.append({"step": "bootstrap_apply", "success": success})
-
-    if success:
-        converge_result = _bootstrap_host_targets_with_result(
-            [target],
-            ensure_ssh_keys=False,
-            check=False,
-            ask_become_pass=ask_become_pass,
-            capture_recap=True,
-        )
-        converge_success = int(converge_result["returncode"]) == 0
-        target_recaps = converge_result["target_recaps"]
-        recap = (
-            target_recaps[target.name]
-            if isinstance(target_recaps, dict) and target.name in target_recaps
-            else None
-        )
-        recap_changed = recap["changed"] if isinstance(recap, dict) else None
-        if converge_success and recap_changed is None:
-            common.console.print(
-                f"final bootstrap pass for {target.name} did not produce a parseable PLAY RECAP; unable to verify convergence"
-            )
-            converge_success = False
-        if converge_success and recap_changed != 0:
-            common.console.print(
-                f"final bootstrap pass for {target.name} did not converge cleanly: changed={recap_changed}"
-            )
-            converge_success = False
-        results.append(
-            {
-                "step": "bootstrap_converge",
-                "success": converge_success,
-                "changed": recap_changed,
-            }
-        )
-        success = converge_success
-
-    if json_output:
-        common.json_dump(
-            {
-                "target": target.name,
-                "config": str(config_path),
-                "success": success,
-                "steps": results,
-            }
-        )
-    return success
-
-
-def _host_target_record(target: HostTargetDefinition) -> dict[str, object]:
-    """Return one structured host-target record for rendering or JSON output."""
-    record: dict[str, object] = {
-        "name": target.name,
-        "kind": target.kind,
-        "connection": target.connection,
-        "auth_method": target.auth_method,
-        "tags": target.tags,
-    }
-    if target.host is not None:
-        record["host"] = target.host
-    if target.user is not None:
-        record["user"] = target.user
-    if target.connection == "ssh":
-        record["port"] = target.port
-    if target.ansible_python_interpreter is not None:
-        record["ansible_python_interpreter"] = target.ansible_python_interpreter
-    private_path = ssh.host_ssh_private_key_path(target)
-    public_path = ssh.host_ssh_public_key_path(target)
-    if private_path is not None:
-        record["ssh_private_key"] = str(private_path)
-    if public_path is not None:
-        record["ssh_public_key"] = str(public_path)
-    known_hosts_path = ssh.host_known_hosts_path(target)
-    if known_hosts_path is not None:
-        record["known_hosts"] = str(known_hosts_path)
-    return record
-
-
-def _render_host_target_list(targets: list[HostTargetDefinition]) -> None:
-    """Render a concise table of known host targets."""
-    table = Table(title="Dev Fortress host targets")
-    table.add_column("name", style="cyan")
-    table.add_column("kind", style="white")
-    table.add_column("connection", style="white")
-    table.add_column("auth", style="white")
-    table.add_column("address", style="white")
-    table.add_column("user", style="white")
-    table.add_column("tags", style="white")
-
-    for target in targets:
-        address = (
-            "local" if target.connection == "local" else f"{target.host}:{target.port}"
-        )
-        table.add_row(
-            target.name,
-            target.kind,
-            target.connection,
-            target.auth_method,
-            address,
-            target.user or "-",
-            ", ".join(target.tags) or "-",
-        )
-
-    common.console.print(table)
-
-
-def _render_host_target_details(target: HostTargetDefinition) -> None:
-    """Render a detailed table for one host target."""
-    table = Table(title=f"{target.name} host target", show_header=False)
-    table.add_column("key", style="cyan")
-    table.add_column("value", style="white")
-    for key, value in _host_target_record(target).items():
-        if key == "tags":
-            display = ", ".join(value) if value else "-"
-        else:
-            display = str(value)
-        table.add_row(key, display)
-    common.console.print(table)
-
-
-def _build_host_inventory(
-    targets: list[HostTargetDefinition],
-    group_vars: dict[str, bool | str] | None = None,
-) -> dict[str, object]:
-    """Return an Ansible inventory payload for one or more host targets.
-
-    Args:
-        targets: Host targets to render.
-        group_vars: Variables applied to every target, such as the host mode
-            and the optional-component selection.
-
-    Returns:
-        The inventory as nested dictionaries.
-    """
-    hosts: dict[str, dict[str, object]] = {}
-
-    for target in targets:
-        host_record: dict[str, object] = {
-            "dev_fortress_target_kind": target.kind,
-            "dev_fortress_target_tags": target.tags,
-        }
-        # Pinning the interpreter skips Ansible's discovery, which warns on
-        # every run. Local targets default to the controller's uv-managed
-        # Python; modules that need distro bindings, such as apt, respawn under
-        # the system Python on their own.
-        interpreter = target.ansible_python_interpreter
-        if interpreter is None and target.connection == "local":
-            interpreter = "{{ ansible_playbook_python }}"
-        if interpreter is not None:
-            host_record["ansible_python_interpreter"] = interpreter
-        if target.connection == "local":
-            host_record["ansible_connection"] = "local"
-            # ansible-core 2.19+ starts each worker in a new session, which
-            # hides the operator's cached sudo timestamp (tied to the terminal)
-            # from local become. Keeping workers on the terminal lets
-            # install.sh run the host bootstrap after one sudo prompt.
-            host_record["ansible_worker_session_isolation"] = False
-        else:
-            host_record.update(
-                {
-                    "ansible_connection": "ssh",
-                    "ansible_host": target.host,
-                    "ansible_port": target.port,
-                    "ansible_user": target.user,
-                }
-            )
-            private_path = ssh.host_ssh_private_key_path(target)
-            if private_path is not None:
-                host_record["ansible_ssh_private_key_file"] = str(private_path)
-            ssh_common_args = ssh.host_ansible_ssh_common_args(target)
-            if ssh_common_args is not None:
-                host_record["ansible_ssh_common_args"] = ssh_common_args
-        hosts[target.name] = host_record
-
-    group: dict[str, object] = {"hosts": hosts}
-    if group_vars:
-        group["vars"] = group_vars
-    return {"all": {"children": {"dev_fortress": group}}}
-
-
-def _resolve_container_targets(selector: str) -> list[str]:
-    """Resolve one exact, wildcard, or all-style container target selector.
-
-    Exact names always resolve so unsupported architectures fail loudly later.
-    ``all`` and wildcards skip targets the host architecture cannot build.
-    """
-    if selector in KNOWN_CONTAINER_TARGETS:
-        return [selector]
-
-    architecture = detect_architecture()
-    matches = [
-        name
-        for name, target in CONTAINER_TARGETS.items()
-        if (selector == "all" or fnmatch.fnmatch(name, selector))
-        and target.supports_architecture(architecture)
-    ]
-    if matches:
-        return matches
-
-    supported = ", ".join(KNOWN_CONTAINER_TARGETS)
-    raise typer.BadParameter(
-        f"selector {selector!r} matched no known targets (supported: {supported})",
-        param_hint="target",
-    )
-
-
-def _parse_ansible_play_recap(log_text: str) -> dict[str, dict[str, int]]:
-    """Parse Ansible ``PLAY RECAP`` counters from one log stream.
-
-    Args:
-        log_text: Full Ansible log text.
-
-    Returns:
-        Mapping of inventory host name to recap counters.
-    """
-    # A later recap for the same target replaces an earlier one.
-    return dict(parse_play_recaps(log_text))
-
-
-def _resolve_single_container_target(selector: str, *, command_name: str) -> str:
-    """Resolve exactly one target for commands that cannot sensibly fan out."""
-    resolved_targets = _resolve_container_targets(selector)
-    if len(resolved_targets) == 1:
-        return resolved_targets[0]
-
-    raise typer.BadParameter(
-        f"{command_name} requires exactly one target, but {selector!r} matched "
-        f"{', '.join(resolved_targets)}",
-        param_hint="target",
-    )
-
-
-def _shell_text(container_name: str, shell_command: str) -> tuple[bool, str]:
-    """Run one zsh login command in the container and return success plus stdout."""
-    result = common.run_command(
-        ["docker", "exec", container_name, "zsh", "-ilc", shell_command]
-    )
-    if result.returncode == 0:
-        return True, result.stdout.strip()
-    return False, (result.stderr or result.stdout).strip()
-
-
-def _doctor_manifest_path() -> Path:
-    """Return the default repo-local tool manifest path used by ft."""
-    return common.repo_root() / "ft" / "tools" / "tools.toml"
-
-
-def _tool_pool_manifest_path() -> Path:
-    """Return the default repo-local canonical tool-pool manifest path."""
-    return default_tool_pool_manifest_path(common.repo_root())
-
-
-def _build_doctor_report(targets: list[str]) -> DoctorReport:
-    """Build a structured host-and-container health report for one or more targets."""
-    host_checks: list[CheckResult] = []
-    container_checks: list[CheckResult] = []
-
-    repo_root = common.repo_root()
-    repo_present = repo_root.is_dir()
-    host_checks.append(
-        CheckResult(
-            stat="OK" if repo_present else "FAIL",
-            check="repo_root",
-            detail=str(repo_root) if repo_present else f"missing {repo_root}",
-        )
-    )
-
-    manifest_path = _doctor_manifest_path()
-    manifest_present = manifest_path.is_file()
-    host_checks.append(
-        CheckResult(
-            stat="OK" if manifest_present else "FAIL",
-            check="tool_manifest",
-            detail=str(manifest_path)
-            if manifest_present
-            else f"missing {manifest_path}",
-        )
-    )
-
-    docker_ok, docker_detail = common.docker_available()
-    host_checks.append(
-        CheckResult(
-            stat="OK" if docker_ok else "FAIL", check="docker", detail=docker_detail
-        )
-    )
-
-    missing_images: list[str] = []
-    missing_containers: list[str] = []
-
-    for target in targets:
-        container_name = _container_name_for_target(target)
-        image_tag = _image_tag_for_target(target)
-        image_present = (
-            common.run_command(["docker", "image", "inspect", image_tag]).returncode
-            == 0
-        )
-        container_status = _container_status_value(target)
-
-        if not image_present:
-            missing_images.append(target)
-        if container_status == "missing":
-            missing_containers.append(target)
-
-        container_checks.append(
-            CheckResult(
-                stat="OK" if image_present else "WARN",
-                check=f"{target}_image",
-                detail=image_tag if image_present else f"missing {image_tag}",
-            )
-        )
-        container_checks.append(
-            CheckResult(
-                stat="OK" if container_status != "missing" else "WARN",
-                check=f"{target}_container",
-                detail=f"{container_name} ({container_status})",
-            )
-        )
-
-    if not docker_ok:
-        next_step = "install Docker or start the Docker daemon, then rerun `ft doctor`."
-    elif missing_images:
-        selector = missing_images[0] if len(missing_images) == 1 else "all"
-        next_step = f"build missing targets with `ft container build {selector}` or one target at a time."
-    elif missing_containers:
-        selector = missing_containers[0] if len(missing_containers) == 1 else "all"
-        next_step = f"start targets with `ft container up {selector}` or use `ft container enter <target>`."
-    else:
-        next_step = "use `ft container validate <target>` for a deeper shell and toolchain pass."
-
-    return DoctorReport(
-        success=all(check.stat != "FAIL" for check in host_checks),
-        targets=targets,
-        host_checks=host_checks,
-        container_checks=container_checks,
-        next_step=next_step,
-    )
-
-
-def _render_doctor_report(report: DoctorReport) -> None:
-    """Render a doctor report in the standard human-readable format."""
-    common.console.print("[bold]host checks[/bold]")
-    common.console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report.host_checks:
-        common.emit_validation_result(
-            stat=check.stat,
-            check=check.check,
-            detail=check.detail,
-        )
-
-    common.console.print("[bold]container checks[/bold]")
-    common.console.print(f"{'stat':<4} {'check':<24} detail")
-    for check in report.container_checks:
-        common.emit_validation_result(
-            stat=check.stat,
-            check=check.check,
-            detail=check.detail,
-        )
-
-    common.console.print(f"next: {report.next_step}")
-
-
-def _run_doctor(targets: list[str], *, json_output: bool = False) -> bool:
-    """Render a small host-and-container health report for one or more targets."""
-    report = _build_doctor_report(targets)
-    if json_output:
-        common.json_dump(report.model_dump())
-    else:
-        _render_doctor_report(report)
-    return report.success
-
-
-def _validate_single_container_target(target: str) -> ContainerValidationReport:
-    """Validate one disposable test container target and return structured results."""
-    container_name = _container_name_for_target(target)
-    checks: list[CheckResult] = []
-
-    def report() -> ContainerValidationReport:
-        return ContainerValidationReport(
-            target=target,
-            container=container_name,
-            success=all(check.stat != "FAIL" for check in checks),
-            checks=checks,
-        )
-
-    def add_result(*, stat: str, check: str, detail: str) -> None:
-        checks.append(CheckResult(stat=stat, check=check, detail=detail))
-
-    inspect_result = common.run_command(
-        ["docker", "container", "inspect", container_name]
-    )
-    if inspect_result.returncode != 0:
-        add_result(
-            stat="FAIL",
-            check="container",
-            detail=f"container not found: {container_name}",
-        )
-        return report()
-
-    shell_checks = [
-        ("runtime_user", "whoami", "vscode"),
-        (
-            "active_profile",
-            'print -r -- "${SHELL_CONFIG_PROFILE:-}"',
-            "zsh-tll-citadel-dev-fortress",
-        ),
-        ("path_local_bin", 'print -r -- "$PATH"', "/home/vscode/.local/bin"),
-    ]
-
-    for check_name, command, expected in shell_checks:
-        ok, output = _shell_text(container_name, command)
-        if not ok:
-            add_result(stat="FAIL", check=check_name, detail=output)
-            continue
-        if check_name == "path_local_bin":
-            passed = f":{expected}:" in f":{output}:"
-            detail = expected if passed else f"missing {expected}"
-        else:
-            normalized_output = common.last_non_empty_line(output)
-            passed = normalized_output == expected
-            detail = (
-                normalized_output
-                if passed
-                else f"expected {expected}, got {normalized_output or output}"
-            )
-        add_result(
-            stat="OK" if passed else "FAIL",
-            check=check_name,
-            detail=detail,
-        )
-
-    for command_name in load_tool_pool_manifest(
-        _tool_pool_manifest_path()
-    ).containers.command_checks_for(target):
-        ok, output = _shell_text(container_name, f"command -v -- '{command_name}'")
-        normalized_output = common.last_non_empty_line(output)
-        add_result(
-            stat="OK" if ok else "FAIL",
-            check=command_name,
-            detail=normalized_output or "command not found",
-        )
-
-    ok, hud_output = _shell_text(container_name, "fortress-hud")
-    add_result(
-        stat="OK" if ok else "FAIL",
-        check="fortress_hud",
-        detail="command succeeded" if ok else hud_output,
-    )
-
-    if ok:
-        for expected_line in (
-            "[settings] prompt_engine_resolved: starship",
-            "[tools] starship: available",
-            "[tools] atuin: available",
-            "[tools] zoxide: available",
-            "[tools] fzf: available",
-        ):
-            passed = expected_line in hud_output
-            add_result(
-                stat="OK" if passed else "FAIL",
-                check="hud_expectation",
-                detail=expected_line if passed else f"missing {expected_line}",
-            )
-
-    return report()
-
-
-def _build_single_container_target(
-    target: str,
-    *,
-    image_tag: str | None = None,
-    extra_build_args: list[str] | None = None,
-    shell_config_source: str,
-    shell_config_repo_url: str,
-    shell_config_branch: str,
-    shell_config_local_dir: str | None,
-    shell_config_stage_from: Path | None,
-    no_cache: bool,
-) -> bool:
-    """Build one disposable container image target from the repo Dockerfile."""
-    dockerfile_path = _dockerfile_for_target(target)
-    resolved_image_tag = image_tag or _image_tag_for_target(target)
-
-    if not _require_supported_container_architecture(target):
-        return False
-
-    if not dockerfile_path.is_file():
-        common.console.print(f"[red]missing Dockerfile:[/red] {dockerfile_path}")
-        return False
-
-    build_command = [
-        "docker",
-        "buildx",
-        "build",
-        "--load",
-    ]
-    if no_cache:
-        build_command.append("--no-cache")
-
-    normalized_source = _require_supported_shell_config_source(shell_config_source)
-    build_command.extend(
-        [
-            "--build-arg",
-            f"SHELL_CONFIG_SOURCE={normalized_source}",
-        ]
-    )
-    if normalized_source == "github":
-        build_command.extend(
-            [
-                "--build-arg",
-                f"SHELL_CONFIG_REPO_URL={shell_config_repo_url}",
-                "--build-arg",
-                f"SHELL_CONFIG_BRANCH={shell_config_branch}",
-            ]
-        )
-    else:
-        local_stage_dir = (
-            _default_shell_config_stage_dir()
-            if shell_config_local_dir is None
-            else (common.repo_root() / shell_config_local_dir).resolve()
-        )
-        if shell_config_stage_from is not None:
-            staged_path = _stage_local_shell_config(
-                shell_config_stage_from, local_stage_dir
-            )
-            common.console.print(
-                f"[cyan]staged local shell-config:[/cyan] {staged_path}"
-            )
-        local_dir_for_build = _relative_build_context_path(local_stage_dir)
-        build_command.extend(
-            [
-                "--build-arg",
-                f"SHELL_CONFIG_LOCAL_DIR={local_dir_for_build}",
-            ]
-        )
-    if extra_build_args:
-        for build_arg in extra_build_args:
-            build_command.extend(["--build-arg", build_arg])
-
-    build_command.extend(
-        [
-            "-f",
-            str(dockerfile_path),
-            "-t",
-            resolved_image_tag,
-            str(common.repo_root()),
-        ]
-    )
-    result = common.run_streaming_command(build_command)
-    return result.returncode == 0
 
 
 def _build_workspace_profile(
@@ -4116,7 +2640,7 @@ def _build_workspace_profile(
         common.console.print(f"workspace OS release: {profile.os_release}")
         extra_build_args.append(f"{release_build_arg}={profile.os_release}")
 
-    return _build_single_container_target(
+    return containers.build_single_container_target(
         profile.container_target,
         image_tag=_workspace_image_tag(profile_name),
         extra_build_args=extra_build_args or None,
@@ -4156,7 +2680,7 @@ def _pull_workspace_profile(
             "docker",
             "pull",
             "--platform",
-            f"linux/{detect_architecture()}",
+            f"linux/{platforms.detect_architecture()}",
             profile.published_image,
         ]
     )
@@ -4181,302 +2705,6 @@ def _pull_workspace_profile(
         return False
     common.console.print(f"tagged {profile.published_image} as {image_tag}")
     return True
-
-
-def _container_status_value(target: str) -> str:
-    """Return the current Docker status value for one managed container target."""
-    result = common.run_command(
-        [
-            "docker",
-            "inspect",
-            "-f",
-            "{{.State.Status}}",
-            _container_name_for_target(target),
-        ]
-    )
-    if result.returncode == 0:
-        return result.stdout.strip()
-    return "missing"
-
-
-def _render_container_status(targets: list[str]) -> None:
-    """Render a simple status table for one or more managed container targets."""
-    table = Table(title="dev-container-fortress containers")
-    table.add_column("target", style="cyan")
-    table.add_column("container", style="white")
-    table.add_column("image", style="white")
-    table.add_column("status", style="white")
-
-    for target in targets:
-        table.add_row(
-            target,
-            _container_name_for_target(target),
-            _image_tag_for_target(target),
-            _container_status_value(target),
-        )
-
-    common.console.print(table)
-
-
-def _container_exists(target: str) -> bool:
-    """Return whether the managed container for one target currently exists."""
-    result = common.run_command(
-        ["docker", "container", "inspect", _container_name_for_target(target)]
-    )
-    return result.returncode == 0
-
-
-def _logs_single_container_target(target: str) -> int:
-    """Follow logs for one managed disposable container target."""
-    container_name = _container_name_for_target(target)
-    if not _container_exists(target):
-        common.console.print(f"[red]container not found:[/red] {container_name}")
-        return 1
-
-    result = common.run_streaming_command(
-        ["docker", "logs", "--follow", container_name]
-    )
-    return result.returncode
-
-
-def _docker_exec_terminal_flags() -> list[str]:
-    """Return ``docker exec`` flags that allocate a TTY only for a real terminal.
-
-    Returns:
-        ``["-it"]`` when stdin is a terminal, otherwise ``["-i"]`` so scripted,
-        CI, and agent callers can still pipe input without Docker refusing to
-        attach a TTY.
-    """
-    return ["-it"] if sys.stdin.isatty() else ["-i"]
-
-
-def _exec_single_container_target(target: str, command: list[str]) -> int:
-    """Run one command inside one managed disposable container target."""
-    container_name = _container_name_for_target(target)
-    if not _container_exists(target):
-        common.console.print(f"[red]container not found:[/red] {container_name}")
-        return 1
-
-    effective_command = (
-        command
-        if command
-        else ["zsh", "-lc", "whoami && echo $HOME && printenv SHELL_CONFIG_PROFILE"]
-    )
-    result = common.run_streaming_command(
-        [
-            "docker",
-            "exec",
-            *_docker_exec_terminal_flags(),
-            container_name,
-            *effective_command,
-        ]
-    )
-    return result.returncode
-
-
-def _shell_single_container_target(target: str) -> int:
-    """Open one interactive zsh login shell in one managed disposable container target."""
-    return _exec_single_container_target(target, ["zsh", "-il"])
-
-
-def _refresh_single_container_target(
-    target: str,
-    *,
-    shell_config_source: str,
-    shell_config_repo_url: str,
-    shell_config_branch: str,
-    shell_config_local_dir: str | None,
-    shell_config_stage_from: Path | None,
-    no_cache: bool,
-) -> bool:
-    """Rebuild one target image and replace its managed disposable container."""
-    if not _build_single_container_target(
-        target,
-        shell_config_source=shell_config_source,
-        shell_config_repo_url=shell_config_repo_url,
-        shell_config_branch=shell_config_branch,
-        shell_config_local_dir=shell_config_local_dir,
-        shell_config_stage_from=shell_config_stage_from,
-        no_cache=no_cache,
-    ):
-        return False
-    return _up_single_container_target(target)
-
-
-def _enter_single_container_target(target: str) -> int:
-    """Ensure one target is ready, then open an interactive shell inside it."""
-    if not _ensure_container_target_running(target):
-        return 1
-    return _shell_single_container_target(target)
-
-
-def _ensure_container_target_running(target: str) -> bool:
-    """Reuse, start, or create one managed container target without replacing it.
-
-    Unlike ``_up_single_container_target``, this preserves container state.
-    Replacement only happens through explicit commands such as
-    ``ft container up`` or ``ft container refresh``.
-
-    Args:
-        target: Managed container target name, for example ``ubuntu``.
-
-    Returns:
-        True when the container is running afterwards, otherwise False.
-    """
-    container_name = _container_name_for_target(target)
-    state_result = common.run_command(
-        [
-            "docker",
-            "container",
-            "inspect",
-            "--format",
-            "{{.State.Running}}",
-            container_name,
-        ]
-    )
-    if state_result.returncode != 0:
-        return _up_single_container_target(target)
-    if state_result.stdout.strip() == "true":
-        return True
-
-    start_result = common.run_command(["docker", "start", container_name])
-    if start_result.returncode == 0:
-        common.console.print(f"started existing {container_name}")
-        return True
-    common.console.print(
-        (
-            start_result.stderr
-            or start_result.stdout
-            or f"failed to start {container_name}"
-        ).strip()
-    )
-    return False
-
-
-def _up_single_container_target(target: str) -> bool:
-    """Start or replace one managed disposable container target."""
-    image_tag = _image_tag_for_target(target)
-    container_name = _container_name_for_target(target)
-
-    image_result = common.run_command(["docker", "image", "inspect", image_tag])
-    if image_result.returncode != 0 and not _build_single_container_target(target):
-        return False
-
-    container_result = common.run_command(
-        ["docker", "container", "inspect", container_name]
-    )
-    if container_result.returncode == 0:
-        common.console.print(f"replacing existing container {container_name}")
-        remove_result = common.run_command(["docker", "rm", "-f", container_name])
-        if remove_result.returncode != 0:
-            common.console.print(
-                f"[red]failed to remove existing container:[/red] {container_name}"
-            )
-            return False
-
-    run_command = [
-        "docker",
-        "run",
-        "--detach",
-        "--name",
-        container_name,
-        "--hostname",
-        container_name,
-    ]
-    ssh_host_target_name = _container_host_ssh_target_name(target)
-    ssh_host_port = _container_host_ssh_port(target)
-    if ssh_host_target_name is not None and ssh_host_port is not None:
-        public_key_path = _container_host_ssh_public_key_path(target)
-        run_command.extend(["--publish", f"127.0.0.1:{ssh_host_port}:2222"])
-        if public_key_path is not None and public_key_path.is_file():
-            run_command.extend(
-                [
-                    "--volume",
-                    f"{public_key_path}:/tmp/dev-fortress-authorized-key:ro",
-                ]
-            )
-        else:
-            common.console.print(
-                "managed SSH public key not present for "
-                f"{ssh_host_target_name}; run `ft host ssh-key {ssh_host_target_name}` "
-                "before starting the disposable SSH target."
-            )
-        run_command.extend(
-            [
-                image_tag,
-                "sudo",
-                "/usr/local/bin/start-test-target",
-                "sshd",
-                "/tmp/dev-fortress-authorized-key",
-            ]
-        )
-    else:
-        run_command.extend([image_tag, "sleep", "infinity"])
-
-    run_result = common.run_command(run_command)
-    if run_result.returncode == 0:
-        common.console.print(f"started {container_name}")
-        return True
-
-    common.console.print(
-        (
-            run_result.stderr
-            or run_result.stdout
-            or f"failed to start {container_name}"
-        ).strip()
-    )
-    return False
-
-
-def _down_single_container_target(target: str) -> bool:
-    """Stop and remove one managed disposable container target when present."""
-    container_name = _container_name_for_target(target)
-    inspect_result = common.run_command(
-        ["docker", "container", "inspect", container_name]
-    )
-
-    if inspect_result.returncode != 0:
-        common.console.print(f"container already absent: {container_name}")
-        return True
-
-    remove_result = common.run_command(["docker", "rm", "-f", container_name])
-    if remove_result.returncode == 0:
-        common.console.print(f"removed {container_name}")
-        return True
-
-    common.console.print(
-        (
-            remove_result.stderr
-            or remove_result.stdout
-            or f"failed to remove {container_name}"
-        ).strip()
-    )
-    return False
-
-
-def _reset_single_container_target(target: str) -> bool:
-    """Remove one managed disposable container target and its tagged image."""
-    image_tag = _image_tag_for_target(target)
-    success = _down_single_container_target(target)
-
-    image_result = common.run_command(["docker", "image", "inspect", image_tag])
-    if image_result.returncode != 0:
-        common.console.print(f"image already absent: {image_tag}")
-        return success
-
-    remove_result = common.run_command(["docker", "image", "rm", "-f", image_tag])
-    if remove_result.returncode == 0:
-        common.console.print(f"removed image {image_tag}")
-        return success
-
-    common.console.print(
-        (
-            remove_result.stderr
-            or remove_result.stdout
-            or f"failed to remove image {image_tag}"
-        ).strip()
-    )
-    return False
 
 
 def _build_workspace_doctor_report(
@@ -4640,7 +2868,9 @@ def _up_workspace_profile(
     Returns:
         Whether the workspace started and its selected options installed.
     """
-    selection = options if options is not None else _resolve_bootstrap_options(None)
+    selection = (
+        options if options is not None else hosts.resolve_bootstrap_options(None)
+    )
     option_names = _workspace_option_names(selection)
     image_tag = _workspace_image_tag(profile_name)
     container_name = _workspace_container_name(profile_name)
@@ -4927,7 +3157,7 @@ def _exec_workspace_profile(profile_name: str, command: list[str]) -> int:
         [
             "docker",
             "exec",
-            *_docker_exec_terminal_flags(),
+            *containers.docker_exec_terminal_flags(),
             container_name,
             *effective_command,
         ]
@@ -5121,7 +3351,7 @@ def tool_formulae(
     The container images write this list at build time, and
     ``ft-brew-floor`` installs whatever is missing from it at start.
     """
-    manifest_path = manifest or _tool_pool_manifest_path()
+    manifest_path = manifest or containers.tool_pool_manifest_path()
     try:
         formulae = load_tool_pool_manifest(manifest_path).homebrew.formulae_for(
             platform
@@ -5158,11 +3388,11 @@ def container_validate(
     For example, `ft container validate all` checks every test container after a
     build.
     """
-    resolved_targets = _resolve_container_targets(target)
+    resolved_targets = containers.resolve_container_targets(target)
     reports: list[ContainerValidationReport] = []
 
     for resolved_target in resolved_targets:
-        report = _validate_single_container_target(resolved_target)
+        report = containers.validate_single_container_target(resolved_target)
         reports.append(report)
         if not json_output:
             common.console.print(f"[bold]validating {resolved_target}[/bold]")
@@ -5264,12 +3494,12 @@ def container_build(
     For example, `ft container build all` builds the Ubuntu, Alpine, and Arch
     images.
     """
-    resolved_targets = _resolve_container_targets(target)
+    resolved_targets = containers.resolve_container_targets(target)
     overall_success = True
 
     for resolved_target in resolved_targets:
         common.console.print(f"[bold]building {resolved_target}[/bold]")
-        target_success = _build_single_container_target(
+        target_success = containers.build_single_container_target(
             resolved_target,
             shell_config_source=shell_config_source,
             shell_config_repo_url=shell_config_repo_url,
@@ -5307,9 +3537,9 @@ def container_status(
     resolved_targets = (
         list(KNOWN_CONTAINER_TARGETS)
         if target is None
-        else _resolve_container_targets(target)
+        else containers.resolve_container_targets(target)
     )
-    _render_container_status(resolved_targets)
+    containers.render_container_status(resolved_targets)
 
 
 @container_app.command("up")
@@ -5331,12 +3561,12 @@ def container_up(
 
     For example, `ft container up ubuntu` starts a clean Ubuntu test container.
     """
-    resolved_targets = _resolve_container_targets(target)
+    resolved_targets = containers.resolve_container_targets(target)
     overall_success = True
 
     for resolved_target in resolved_targets:
         common.console.print(f"[bold]starting {resolved_target}[/bold]")
-        target_success = _up_single_container_target(resolved_target)
+        target_success = containers.up_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
     if not overall_success:
@@ -5362,12 +3592,12 @@ def container_down(
 
     For example, `ft container down all` removes every test container.
     """
-    resolved_targets = _resolve_container_targets(target)
+    resolved_targets = containers.resolve_container_targets(target)
     overall_success = True
 
     for resolved_target in resolved_targets:
         common.console.print(f"[bold]removing {resolved_target}[/bold]")
-        target_success = _down_single_container_target(resolved_target)
+        target_success = containers.down_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
     if not overall_success:
@@ -5387,12 +3617,12 @@ def container_reset(
     ],
 ) -> None:
     """Remove one or more disposable container targets and their tagged images."""
-    resolved_targets = _resolve_container_targets(target)
+    resolved_targets = containers.resolve_container_targets(target)
     overall_success = True
 
     for resolved_target in resolved_targets:
         common.console.print(f"[bold]resetting {resolved_target}[/bold]")
-        target_success = _reset_single_container_target(resolved_target)
+        target_success = containers.reset_single_container_target(resolved_target)
         overall_success = overall_success and target_success
 
     if not overall_success:
@@ -5412,8 +3642,10 @@ def container_logs(
     ],
 ) -> None:
     """Follow logs for one managed disposable container target."""
-    resolved_target = _resolve_single_container_target(target, command_name="logs")
-    raise typer.Exit(code=_logs_single_container_target(resolved_target))
+    resolved_target = containers.resolve_single_container_target(
+        target, command_name="logs"
+    )
+    raise typer.Exit(code=containers.logs_single_container_target(resolved_target))
 
 
 @container_app.command("exec")
@@ -5447,9 +3679,13 @@ def container_exec(
     For example, `ft container exec arch -- uname -a` prints the kernel details
     seen inside the Arch container.
     """
-    resolved_target = _resolve_single_container_target(target, command_name="exec")
+    resolved_target = containers.resolve_single_container_target(
+        target, command_name="exec"
+    )
     raise typer.Exit(
-        code=_exec_single_container_target(resolved_target, list(command or []))
+        code=containers.exec_single_container_target(
+            resolved_target, list(command or [])
+        )
     )
 
 
@@ -5466,8 +3702,10 @@ def container_shell(
     ],
 ) -> None:
     """Open one interactive zsh login shell in one managed disposable container target."""
-    resolved_target = _resolve_single_container_target(target, command_name="shell")
-    raise typer.Exit(code=_shell_single_container_target(resolved_target))
+    resolved_target = containers.resolve_single_container_target(
+        target, command_name="shell"
+    )
+    raise typer.Exit(code=containers.shell_single_container_target(resolved_target))
 
 
 @container_app.command("refresh")
@@ -5548,8 +3786,10 @@ def container_refresh(
     For example, `ft container refresh ubuntu --no-cache` rebuilds the Ubuntu image
     from scratch and starts a fresh container.
     """
-    resolved_target = _resolve_single_container_target(target, command_name="refresh")
-    if not _refresh_single_container_target(
+    resolved_target = containers.resolve_single_container_target(
+        target, command_name="refresh"
+    )
+    if not containers.refresh_single_container_target(
         resolved_target,
         shell_config_source=shell_config_source,
         shell_config_repo_url=shell_config_repo_url,
@@ -5582,8 +3822,10 @@ def container_enter(
     For example, `ft container enter alpine` opens a zsh login shell in the Alpine
     test container.
     """
-    resolved_target = _resolve_single_container_target(target, command_name="enter")
-    raise typer.Exit(code=_enter_single_container_target(resolved_target))
+    resolved_target = containers.resolve_single_container_target(
+        target, command_name="enter"
+    )
+    raise typer.Exit(code=containers.enter_single_container_target(resolved_target))
 
 
 @workspace_app.command("build")
@@ -5776,7 +4018,7 @@ def workspace_up(
         resolved_profile_name,
         resolved_profile,
         shell_config_checkout=shell_config_checkout,
-        options=_resolve_bootstrap_options(options),
+        options=hosts.resolve_bootstrap_options(options),
     ):
         raise typer.Exit(code=1)
 
@@ -5910,7 +4152,7 @@ def workspace_enter(
             resolved_profile_name,
             resolved_profile,
             shell_config_checkout=shell_config_checkout,
-            options=_resolve_bootstrap_options(options),
+            options=hosts.resolve_bootstrap_options(options),
         )
     )
 
@@ -6212,11 +4454,13 @@ def host_secrets_validate(
     ] = False,
 ) -> None:
     """Validate host-side GPG/pass readiness with shared secrets checks."""
-    _, manifest = _load_host_target_manifest(config)
+    _, manifest = hosts.load_host_target_manifest(config)
     resolved_targets = (
-        manifest.targets if target is None else _resolve_host_targets(target, manifest)
+        manifest.targets
+        if target is None
+        else hosts.resolve_host_targets(target, manifest)
     )
-    report = _validate_host_secrets_targets(resolved_targets)
+    report = hosts.validate_host_secrets_targets(resolved_targets)
     if json_output:
         common.json_dump(report)
     else:
@@ -6275,20 +4519,24 @@ def host_list(
     For example, `ft host list 'dev-fortress-*'` lists only the targets whose
     names start with dev-fortress-.
     """
-    resolved_path, manifest = _load_host_target_manifest(config)
+    resolved_path, manifest = hosts.load_host_target_manifest(config)
     resolved_targets = (
-        manifest.targets if target is None else _resolve_host_targets(target, manifest)
+        manifest.targets
+        if target is None
+        else hosts.resolve_host_targets(target, manifest)
     )
     if json_output:
         common.json_dump(
             {
                 "config": str(resolved_path),
-                "targets": [_host_target_record(item) for item in resolved_targets],
+                "targets": [
+                    hosts.host_target_record(item) for item in resolved_targets
+                ],
             }
         )
         return
     common.console.print(f"host config: {resolved_path}")
-    _render_host_target_list(resolved_targets)
+    hosts.render_host_target_list(resolved_targets)
 
 
 @host_app.command("show")
@@ -6321,17 +4569,19 @@ def host_show(
     ] = False,
 ) -> None:
     """Show one configured host target in detail."""
-    resolved_path, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(target, manifest, command_name="show")
+    resolved_path, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
+        target, manifest, command_name="show"
+    )
     payload = {
         "config": str(resolved_path),
-        "target": _host_target_record(resolved_target),
+        "target": hosts.host_target_record(resolved_target),
     }
     if json_output:
         common.json_dump(payload)
         return
     common.console.print(f"host config: {resolved_path}")
-    _render_host_target_details(resolved_target)
+    hosts.render_host_target_details(resolved_target)
 
 
 @host_app.command("inventory")
@@ -6365,13 +4615,15 @@ def host_inventory(
     ] = False,
 ) -> None:
     """Render a minimal Ansible inventory from the configured host targets."""
-    _, manifest = _load_host_target_manifest(config)
+    _, manifest = hosts.load_host_target_manifest(config)
     resolved_targets = (
-        manifest.targets if target is None else _resolve_host_targets(target, manifest)
+        manifest.targets
+        if target is None
+        else hosts.resolve_host_targets(target, manifest)
     )
-    inventory = _build_host_inventory(
+    inventory = hosts.build_host_inventory(
         resolved_targets,
-        _host_option_vars(_resolve_bootstrap_options(None).names),
+        hosts.host_option_vars(hosts.resolve_bootstrap_options(None).names),
     )
     if json_output:
         common.json_dump(inventory)
@@ -6674,7 +4926,7 @@ def _prune_test_fleet_targets(config_path: Path | None, keep: set[str]) -> list[
         Only targets named ``<fleet>-*`` that use the fleet's shared SSH key are
         touched.
     """
-    resolved_path, manifest = _load_optional_host_target_manifest(config_path)
+    resolved_path, manifest = hosts.load_optional_host_target_manifest(config_path)
     if manifest is None:
         return []
     removed = sorted(
@@ -6689,7 +4941,7 @@ def _prune_test_fleet_targets(config_path: Path | None, keep: set[str]) -> list[
     remaining = [target for target in manifest.targets if target.name not in removed]
     if remaining:
         resolved_path.write_text(
-            _host_target_manifest_toml(HostTargetManifest(targets=remaining)),
+            hosts.host_target_manifest_toml(HostTargetManifest(targets=remaining)),
             encoding="utf-8",
         )
     else:
@@ -6871,7 +5123,7 @@ def _fleet_host_checks(
             "no fleet hosts found; run `ft infra aws-test-fleet apply` first"
         )
         raise typer.Exit(code=1)
-    _, manifest = _load_host_target_manifest(config)
+    _, manifest = hosts.load_host_target_manifest(config)
     targets = manifest.by_name()
     installer_url, installer_args = _fleet_installer(ref)
     remote_command = f"curl -fsSL {shlex.quote(installer_url)} | sh"
@@ -7605,8 +5857,8 @@ def deploy_init(
     ] = False,
 ) -> None:
     """Clone or update development checkouts on one remote SSH target."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="deploy init"
     )
     report = _init_deploy_checkouts(
@@ -7704,8 +5956,8 @@ def deploy_sync(
     ] = False,
 ) -> None:
     """Mirror local Dev Fortress checkouts to one remote SSH target."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="deploy sync"
     )
     report = _sync_deploy_checkouts(
@@ -7760,8 +6012,8 @@ def deploy_exec(
     ] = DEFAULT_DEPLOY_WORKSPACE_PARENT,
 ) -> None:
     """Run one command from the remote Dev Fortress checkout."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="deploy exec"
     )
     raise typer.Exit(
@@ -7803,8 +6055,8 @@ def host_ssh_key_path(
     ] = False,
 ) -> None:
     """Print the expected Dev Fortress-managed SSH key path for one host target."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="ssh-key-path"
     )
     output_path = (
@@ -7913,8 +6165,8 @@ def host_ssh_config(
     For example, `ft host ssh-config dev-fortress-ubuntu --install --ensure-include`
     lets `ssh dev-fortress-ubuntu` connect.
     """
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="ssh-config"
     )
     effective_include_path = include_path or ssh.default_dev_fortress_ssh_include_path()
@@ -7992,8 +6244,8 @@ def host_ssh_key(
     ] = None,
 ) -> None:
     """Ensure the expected managed SSH key exists for one SSH host target."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target, manifest, command_name="ssh-key"
     )
     created, key_path = ssh.ensure_managed_host_ssh_key(resolved_target)
@@ -8026,8 +6278,8 @@ def host_ssh_key_enroll(
     ] = None,
 ) -> None:
     """Enroll one managed public key into the remote authorized_keys file."""
-    _, manifest = _load_host_target_manifest(config)
-    resolved_target = _resolve_single_host_target(
+    _, manifest = hosts.load_host_target_manifest(config)
+    resolved_target = hosts.resolve_single_host_target(
         target,
         manifest,
         command_name="ssh-key-enroll",
@@ -8079,7 +6331,7 @@ def host_ssh(
     For example, `ft host ssh dev-fortress-ec2-dev -- uname -a` runs `uname -a`
     and exits with its status.
     """
-    _, manifest = _load_host_target_manifest(config)
+    _, manifest = hosts.load_host_target_manifest(config)
     if interactive:
         candidate_targets = (
             [
@@ -8088,7 +6340,7 @@ def host_ssh(
                 if target_definition.connection == "ssh"
             ]
             if target is None
-            else _resolve_host_targets(target, manifest)
+            else hosts.resolve_host_targets(target, manifest)
         )
         resolved_target = _interactive_select_single_host_target(
             candidate_targets, command_name="ssh"
@@ -8097,10 +6349,10 @@ def host_ssh(
         if target is None:
             common.console.print("target is required unless --interactive is used")
             raise typer.Exit(code=2)
-        resolved_target = _resolve_single_host_target(
+        resolved_target = hosts.resolve_single_host_target(
             target, manifest, command_name="ssh"
         )
-    raise typer.Exit(code=_ssh_single_host_target(resolved_target, remote_command))
+    raise typer.Exit(code=hosts.ssh_single_host_target(resolved_target, remote_command))
 
 
 @host_app.command("doctor")
@@ -8155,21 +6407,21 @@ def host_doctor(
     For example, `ft host doctor dev-fortress-ubuntu --probe` checks the Ubuntu
     container target and confirms that it accepts SSH.
     """
-    resolved_path, manifest = _load_host_target_manifest(config)
+    resolved_path, manifest = hosts.load_host_target_manifest(config)
     if interactive:
         candidate_targets = (
             manifest.targets
             if target is None
-            else _resolve_host_targets(target, manifest)
+            else hosts.resolve_host_targets(target, manifest)
         )
         resolved_targets = _interactive_select_host_targets(candidate_targets)
     else:
         resolved_targets = (
             manifest.targets
             if target is None
-            else _resolve_host_targets(target, manifest)
+            else hosts.resolve_host_targets(target, manifest)
         )
-    if not _run_host_doctor(
+    if not hosts.run_host_doctor(
         resolved_targets,
         config_path=resolved_path,
         probe=probe,
@@ -8232,23 +6484,23 @@ def host_validate(
     For example, `ft host validate dev-fortress-ubuntu` proves that the Ubuntu
     container target converges and stays converged.
     """
-    resolved_path, manifest = _load_host_target_manifest(config)
+    resolved_path, manifest = hosts.load_host_target_manifest(config)
     if interactive:
         candidate_targets = (
             manifest.targets
             if target is None
-            else _resolve_host_targets(target, manifest)
+            else hosts.resolve_host_targets(target, manifest)
         )
         resolved_targets = _interactive_select_host_targets(candidate_targets)
     else:
         if target is None:
             common.console.print("target is required unless --interactive is used")
             raise typer.Exit(code=2)
-        resolved_targets = _resolve_host_targets(target, manifest)
+        resolved_targets = hosts.resolve_host_targets(target, manifest)
     results: list[dict[str, object]] = []
     success = True
     for resolved_target in resolved_targets:
-        target_success = _validate_host_target(
+        target_success = hosts.validate_host_target(
             resolved_target,
             config_path=resolved_path,
             json_output=False,
@@ -8344,22 +6596,24 @@ def host_bootstrap(
     For example, `ft host bootstrap localhost --check -K` previews converging this
     machine and prompts for the sudo password first.
     """
-    if mode not in HOST_BOOTSTRAP_MODES:
+    if mode not in hosts.HOST_BOOTSTRAP_MODES:
         raise typer.BadParameter(
-            f"unknown mode: {mode!r} (expected {' or '.join(HOST_BOOTSTRAP_MODES)})",
+            f"unknown mode: {mode!r} (expected {' or '.join(hosts.HOST_BOOTSTRAP_MODES)})",
             param_hint="--mode",
         )
-    _, manifest = _load_host_target_manifest(config)
+    _, manifest = hosts.load_host_target_manifest(config)
     resolved_targets = (
-        manifest.targets if target is None else _resolve_host_targets(target, manifest)
+        manifest.targets
+        if target is None
+        else hosts.resolve_host_targets(target, manifest)
     )
     raise typer.Exit(
-        code=_bootstrap_host_targets(
+        code=hosts.bootstrap_host_targets(
             resolved_targets,
             ensure_ssh_keys=ensure_ssh_keys,
             check=check,
             ask_become_pass=ask_become_pass,
-            options=_resolve_bootstrap_options(options),
+            options=hosts.resolve_bootstrap_options(options),
             mode=mode,
         )
     )
@@ -8370,7 +6624,7 @@ def options_list(ctx: typer.Context) -> None:
     """Show the optional components and which ones the next bootstrap enables."""
     if ctx.invoked_subcommand is not None:
         return
-    selection = _resolve_bootstrap_options(None)
+    selection = hosts.resolve_bootstrap_options(None)
     table = Table(title=f"Bootstrap options ({selection.source})")
     table.add_column("enabled", justify="center")
     table.add_column("option", style="cyan")
@@ -8655,7 +6909,7 @@ def workbench_init(
             soft_wrap=True,
         )
         raise typer.Exit(code=1)
-    option_names = _workspace_option_names(_resolve_bootstrap_options(options))
+    option_names = _workspace_option_names(hosts.resolve_bootstrap_options(options))
     try:
         definition = WorkbenchDefinition(
             name=name,
@@ -8832,7 +7086,7 @@ def options_pick() -> None:
             highlight=False,
         )
         raise typer.Exit(code=1)
-    preselected = _resolve_bootstrap_options(None).names
+    preselected = hosts.resolve_bootstrap_options(None).names
     # The checkbox picker cannot enforce pick-one choices such as the tmux
     # profiles, so an invalid pick reopens it with the checks kept.
     while True:
@@ -8974,9 +7228,9 @@ def doctor(
     resolved_targets = (
         list(KNOWN_CONTAINER_TARGETS)
         if target is None
-        else _resolve_container_targets(target)
+        else containers.resolve_container_targets(target)
     )
-    if not _run_doctor(resolved_targets, json_output=json_output):
+    if not containers.run_doctor(resolved_targets, json_output=json_output):
         raise typer.Exit(code=1)
 
 
