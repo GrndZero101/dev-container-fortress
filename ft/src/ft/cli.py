@@ -84,7 +84,12 @@ from ft.options import (
 )
 from ft.platforms import detect_architecture, detect_system
 from ft.recap import parse_play_recaps
-from ft.reports import CheckResult, DoctorReport
+from ft.reports import (
+    CheckResult,
+    ContainerValidationReport,
+    ContainerValidationSummary,
+    DoctorReport,
+)
 from ft.secrets import run_secret_readiness_checks
 from ft.settings import FtSettings
 from ft.tool_pool import default_tool_pool_manifest_path, load_tool_pool_manifest
@@ -4459,14 +4464,21 @@ def _run_doctor(targets: list[str], *, json_output: bool = False) -> bool:
     return report.success
 
 
-def _validate_single_container_target(target: str) -> dict[str, object]:
+def _validate_single_container_target(target: str) -> ContainerValidationReport:
     """Validate one disposable test container target and return structured results."""
     container_name = _container_name_for_target(target)
-    checks: list[dict[str, str]] = []
-    success = True
+    checks: list[CheckResult] = []
+
+    def report() -> ContainerValidationReport:
+        return ContainerValidationReport(
+            target=target,
+            container=container_name,
+            success=all(check.stat != "FAIL" for check in checks),
+            checks=checks,
+        )
 
     def add_result(*, stat: str, check: str, detail: str) -> None:
-        checks.append({"stat": stat, "check": check, "detail": detail})
+        checks.append(CheckResult(stat=stat, check=check, detail=detail))
 
     inspect_result = _run_command(["docker", "container", "inspect", container_name])
     if inspect_result.returncode != 0:
@@ -4475,12 +4487,7 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
             check="container",
             detail=f"container not found: {container_name}",
         )
-        return {
-            "target": target,
-            "container": container_name,
-            "success": False,
-            "checks": checks,
-        }
+        return report()
 
     shell_checks = [
         ("runtime_user", "whoami", "vscode"),
@@ -4496,7 +4503,6 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
         ok, output = _shell_text(container_name, command)
         if not ok:
             add_result(stat="FAIL", check=check_name, detail=output)
-            success = False
             continue
         if check_name == "path_local_bin":
             passed = f":{expected}:" in f":{output}:"
@@ -4514,7 +4520,6 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
             check=check_name,
             detail=detail,
         )
-        success = success and passed
 
     for command_name in load_tool_pool_manifest(
         _tool_pool_manifest_path()
@@ -4526,7 +4531,6 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
             check=command_name,
             detail=normalized_output or "command not found",
         )
-        success = success and ok
 
     ok, hud_output = _shell_text(container_name, "fortress-hud")
     add_result(
@@ -4534,7 +4538,6 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
         check="fortress_hud",
         detail="command succeeded" if ok else hud_output,
     )
-    success = success and ok
 
     if ok:
         for expected_line in (
@@ -4550,14 +4553,8 @@ def _validate_single_container_target(target: str) -> dict[str, object]:
                 check="hud_expectation",
                 detail=expected_line if passed else f"missing {expected_line}",
             )
-            success = success and passed
 
-    return {
-        "target": target,
-        "container": container_name,
-        "success": success,
-        "checks": checks,
-    }
+    return report()
 
 
 def _build_single_container_target(
@@ -5707,8 +5704,7 @@ def container_validate(
     build.
     """
     resolved_targets = _resolve_container_targets(target)
-    reports: list[dict[str, object]] = []
-    overall_success = True
+    reports: list[ContainerValidationReport] = []
 
     for resolved_target in resolved_targets:
         report = _validate_single_container_target(resolved_target)
@@ -5716,24 +5712,22 @@ def container_validate(
         if not json_output:
             console.print(f"[bold]validating {resolved_target}[/bold]")
             console.print(f"{'stat':<4} {'check':<24} detail")
-            for check in report["checks"]:
+            for check in report.checks:
                 _emit_validation_result(
-                    stat=str(check["stat"]),
-                    check=str(check["check"]),
-                    detail=str(check["detail"]),
+                    stat=check.stat,
+                    check=check.check,
+                    detail=check.detail,
                 )
-        overall_success = overall_success and bool(report["success"])
 
+    summary = ContainerValidationSummary(
+        success=all(report.success for report in reports),
+        targets=resolved_targets,
+        reports=reports,
+    )
     if json_output:
-        _json_dump(
-            {
-                "success": overall_success,
-                "targets": resolved_targets,
-                "reports": reports,
-            }
-        )
+        _json_dump(summary.model_dump())
 
-    if not overall_success:
+    if not summary.success:
         raise typer.Exit(code=1)
 
 

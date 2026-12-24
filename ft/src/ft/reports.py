@@ -48,3 +48,38 @@ class DoctorReport(BaseModel):
     host_checks: list[CheckResult]
     container_checks: list[CheckResult]
     next_step: str
+
+
+class ContainerValidationReport(BaseModel):
+    """The checks of one container, as ``ft container validate`` ran them.
+
+    Attributes:
+        target: The container target.
+        container: The container's name.
+        success: Whether every check passed.
+        checks: The checks in the order they ran. A missing container yields
+            one failed ``container`` check and nothing else.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    target: str
+    container: str
+    success: bool
+    checks: list[CheckResult]
+
+
+class ContainerValidationSummary(BaseModel):
+    """The output of ``ft container validate --json``.
+
+    Attributes:
+        success: Whether every target passed.
+        targets: The targets the selector matched.
+        reports: One report per target, in the same order.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    success: bool
+    targets: list[str]
+    reports: list[ContainerValidationReport]

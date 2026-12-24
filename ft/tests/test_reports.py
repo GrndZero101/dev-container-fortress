@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 from ft.cli import app
-from ft.reports import DoctorReport
+from ft.reports import ContainerValidationSummary, DoctorReport
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
@@ -82,3 +82,63 @@ def test_doctor_json_shape_rejects_drift() -> None:
     row = {"stat": "MAYBE", "check": "x", "detail": ""}
     with pytest.raises(ValidationError):
         DoctorReport.model_validate({**valid, "host_checks": [row]})
+
+
+HUD = """[settings] prompt_engine_resolved: starship
+[tools] starship: available
+[tools] atuin: available
+[tools] zoxide: available
+[tools] fzf: available"""
+
+
+@pytest.mark.parametrize("fault", [None, "user", "tool", "hud"])
+def test_validate_json_matches_the_typed_shape(
+    monkeypatch: pytest.MonkeyPatch, fault: str | None
+) -> None:
+    """The JSON is exactly a summary, and any one failed check fails it."""
+
+    def fake_shell(_container: str, command: str) -> tuple[bool, str]:
+        """Answer the in-container checks, with at most one of them wrong."""
+        if command == "whoami":
+            return True, "root" if fault == "user" else "vscode"
+        if "SHELL_CONFIG_PROFILE" in command:
+            return True, "zsh-tll-citadel-dev-fortress"
+        if "$PATH" in command:
+            return True, "/home/vscode/.local/bin:/usr/bin"
+        if command == "fortress-hud":
+            return True, HUD.replace("starship: available", "starship: missing") if (
+                fault == "hud"
+            ) else HUD
+        if fault == "tool" and "rg" in command:
+            return False, ""
+        return True, "/usr/bin/tool"
+
+    monkeypatch.setattr("ft.cli._run_command", lambda _: _completed())
+    monkeypatch.setattr("ft.cli._shell_text", fake_shell)
+
+    result = runner.invoke(app, ["container", "validate", "--json", "ubuntu"])
+    assert result.exit_code == (1 if fault else 0), result.output
+    payload = json.loads(result.stdout)
+    summary = ContainerValidationSummary.model_validate(payload)
+    assert set(payload) == set(ContainerValidationSummary.model_fields)
+    assert summary.success is (fault is None)
+    assert summary.targets == [report.target for report in summary.reports]
+    failed = [check for check in summary.reports[0].checks if check.stat == "FAIL"]
+    assert len(failed) == (1 if fault else 0), failed
+
+
+def test_validate_json_reports_a_missing_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A container that is not there fails with a single, typed check."""
+    monkeypatch.setattr("ft.cli._run_command", lambda _: _completed(1))
+    result = runner.invoke(app, ["container", "validate", "--json", "all"])
+    assert result.exit_code == 1
+    summary = ContainerValidationSummary.model_validate_json(result.stdout)
+    # Hosts that cannot run every target, such as arm64 with Arch, match fewer.
+    assert summary.targets
+    assert [report.target for report in summary.reports] == summary.targets
+    for report in summary.reports:
+        assert [(row.check, row.stat) for row in report.checks] == [
+            ("container", "FAIL")
+        ]

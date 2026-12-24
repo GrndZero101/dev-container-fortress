@@ -43,6 +43,7 @@ from ft.models import (
     ToolDefinition,
     WorkspaceProfileManifest,
 )
+from ft.reports import ContainerValidationReport
 from typer.testing import CliRunner
 
 runner = CliRunner()
@@ -5445,14 +5446,11 @@ def test_container_validate_runs_for_wildcard_target(monkeypatch: object) -> Non
     """Validation should iterate the targets matched by the selector."""
     calls: list[str] = []
 
-    def fake_validate(target: str) -> dict[str, object]:
+    def fake_validate(target: str) -> ContainerValidationReport:
         calls.append(target)
-        return {
-            "target": target,
-            "container": f"{target}-container",
-            "success": True,
-            "checks": [],
-        }
+        return ContainerValidationReport(
+            target=target, container=f"{target}-container", success=True, checks=[]
+        )
 
     monkeypatch.setattr("ft.cli._validate_single_container_target", fake_validate)
 
@@ -5465,13 +5463,13 @@ def test_container_validate_runs_for_wildcard_target(monkeypatch: object) -> Non
 def test_container_validate_supports_json_output(monkeypatch: object) -> None:
     """Validation should emit structured JSON when requested."""
 
-    def fake_validate(target: str) -> dict[str, object]:
-        return {
-            "target": target,
-            "container": f"{target}-container",
-            "success": True,
-            "checks": [{"stat": "OK", "check": "runtime_user", "detail": "vscode"}],
-        }
+    def fake_validate(target: str) -> ContainerValidationReport:
+        return ContainerValidationReport(
+            target=target,
+            container=f"{target}-container",
+            success=True,
+            checks=[{"stat": "OK", "check": "runtime_user", "detail": "vscode"}],
+        )
 
     monkeypatch.setattr("ft.cli._validate_single_container_target", fake_validate)
 
