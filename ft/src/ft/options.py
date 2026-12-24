@@ -43,6 +43,8 @@ class BootstrapOption:
 
 
 TMUX_PROFILE_VAR = "dev_container_fortress_tmux_profile"
+# Developer mode: the login shell runs a shell-config clone the user owns.
+DEVELOPER_MODE_OPTION = "shell-config-dev"
 
 
 # The catalog is ordered as the picker shows it.
@@ -51,6 +53,11 @@ CATALOG: tuple[BootstrapOption, ...] = (
         name="claude-code",
         summary="Claude Code via its native installer (about 270 MB; updates itself)",
         ansible_var="dev_container_fortress_claude_code_manage",
+    ),
+    BootstrapOption(
+        name=DEVELOPER_MODE_OPTION,
+        summary="developer mode: run ../shell-config as the login shell, never update it",
+        ansible_var="dev_container_fortress_shell_config_developer",
     ),
     BootstrapOption(
         name="tmux-minimal",

@@ -1,10 +1,12 @@
 ---
+# A developer's own clone is created when missing and then left alone: no
+# fetch, no checkout, so a working branch and uncommitted edits stay.
 - name: Ensure shell-config checkout is present
   ansible.builtin.git:
     repo: "{{ dev_container_fortress_shell_config_repo_effective }}"
     dest: "{{ dev_container_fortress_shell_config_dir_effective }}"
     version: "{{ dev_container_fortress_shell_config_branch_effective }}"
-    update: true
+    update: "{{ not (dev_container_fortress_shell_config_developer_effective | bool) }}"
   register: dev_fortress_shell_config_bootstrap_checkout
 
 - name: Check for shell-config bootstrap script

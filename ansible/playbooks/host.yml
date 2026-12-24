@@ -21,8 +21,22 @@
       {{ dev_container_fortress_shell_config_repo | default('https://github.com/GrndZero101/shell-config.git') }}
     dev_container_fortress_shell_config_branch_effective: >-
       {{ dev_container_fortress_shell_config_branch | default('main') }}
+    # Developer mode (the `shell-config-dev` option) runs the login shell from
+    # a clone beside the Dev Fortress checkout. `ft` supplies that path, which
+    # exists only on this machine, so other targets keep the managed checkout.
+    dev_container_fortress_shell_config_developer_effective: >-
+      {{
+        dev_container_fortress_shell_config_developer | default(false) | bool
+        and ansible_connection | default('ssh') == 'local'
+        and dev_container_fortress_shell_config_developer_dir | default('') | length > 0
+      }}
     dev_container_fortress_shell_config_dir_effective: >-
-      {{ dev_container_fortress_shell_config_dir | default(dev_container_fortress_xdg_config_home_effective ~ '/shell-config') }}
+      {{
+        dev_container_fortress_shell_config_developer_dir
+        if dev_container_fortress_shell_config_developer_effective | bool
+        else dev_container_fortress_shell_config_dir
+        | default(dev_container_fortress_xdg_config_home_effective ~ '/shell-config')
+      }}
     dev_container_fortress_shell_config_profile_effective: >-
       {{ dev_container_fortress_shell_config_profile | default('zsh-tll-citadel-dev-fortress') }}
     dev_container_fortress_shell_config_state_file_effective: >-

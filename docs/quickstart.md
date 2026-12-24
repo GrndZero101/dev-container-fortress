@@ -81,6 +81,7 @@ Large or opinionated extras are off unless you select them:
 | Option | What it adds |
 | --- | --- |
 | `claude-code` | Claude Code through its native installer (about 270 MB; updates itself) |
+| `shell-config-dev` | developer mode: your login shell runs a `shell-config` clone beside the Dev Fortress checkout, and the bootstrap never updates it; see [`DEVELOPMENT.md`](../DEVELOPMENT.md) |
 | `tmux-minimal` | plain tmux settings: no plugins, no downloads, tmux 3.2+ |
 | `tmux-full` | catppuccin theme, tpm plugins, a `sesh` session picker, and `gitmux` status; tmux 3.8+ |
 | `tmux-raidboss` | `tmux-full` plus a second status line of system modules; tmux 3.8+ |

@@ -74,6 +74,7 @@ from ft.models import (
 )
 from ft.options import (
     CATALOG,
+    DEVELOPER_MODE_OPTION,
     OPTIONS_ENV,
     OptionSelection,
     option_ansible_vars,
@@ -3494,6 +3495,24 @@ def _enroll_managed_host_ssh_key(target: HostTargetDefinition) -> Path:
     return public_key_path
 
 
+def _host_option_vars(option_names: tuple[str, ...]) -> dict[str, bool | str]:
+    """Return the inventory variables for a selection of host options.
+
+    Args:
+        option_names: Validated option names.
+
+    Returns:
+        The option catalog's variables, plus, in developer mode, the sibling
+        shell-config clone that ``ft workspace`` mounts too.
+    """
+    variables = option_ansible_vars(option_names)
+    if DEVELOPER_MODE_OPTION in option_names:
+        variables["dev_container_fortress_shell_config_developer_dir"] = str(
+            _repo_root().parent / "shell-config"
+        )
+    return variables
+
+
 def _bootstrap_host_targets(
     targets: list[HostTargetDefinition],
     *,
@@ -3602,7 +3621,7 @@ def _bootstrap_host_targets_with_result(
         )
     inventory = _build_host_inventory(
         targets,
-        {"dev_container_fortress_host_mode": mode, **option_ansible_vars(option_names)},
+        {"dev_container_fortress_host_mode": mode, **_host_option_vars(option_names)},
     )
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", suffix=".yml", delete=False
@@ -6914,7 +6933,7 @@ def host_inventory(
     )
     inventory = _build_host_inventory(
         resolved_targets,
-        option_ansible_vars(_resolve_bootstrap_options(None).names),
+        _host_option_vars(_resolve_bootstrap_options(None).names),
     )
     if json_output:
         _json_dump(inventory)

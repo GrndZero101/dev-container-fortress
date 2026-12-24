@@ -89,8 +89,9 @@ Workspace image (workspace mode only):
   --workspace-image published  Pull the CI-published image (amd64 only) instead.
 
 Optional components are installed only when selected, and only in host mode:
-claude-code, and at most one tmux profile (tmux-minimal, tmux-full, or
-tmux-raidboss; without one, tmux keeps its stock settings):
+claude-code, shell-config-dev (run a ../shell-config clone as the login shell),
+and at most one tmux profile (tmux-minimal, tmux-full, or tmux-raidboss;
+without one, tmux keeps its stock settings):
   --options LIST   Comma-separated options for this run, or none.
   --interactive    Pick options in a checkbox list and save the choice
                    (needs a terminal; run `ft options` later to review).

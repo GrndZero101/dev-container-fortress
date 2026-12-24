@@ -24,6 +24,7 @@ runner = CliRunner()
 
 CLAUDE_VAR = "dev_container_fortress_claude_code_manage"
 TMUX_VAR = "dev_container_fortress_tmux_profile"
+DEVELOPER_VAR = "dev_container_fortress_shell_config_developer"
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +72,11 @@ def test_parse_option_names_rejects_unknown_and_mixed_none(value: str) -> None:
 def test_default_selects_nothing() -> None:
     """With no flag, variable, or config, nothing optional is enabled."""
     assert resolve_options() == OptionSelection((), "default")
-    assert option_ansible_vars(()) == {CLAUDE_VAR: False, TMUX_VAR: "none"}
+    assert option_ansible_vars(()) == {
+        CLAUDE_VAR: False,
+        DEVELOPER_VAR: False,
+        TMUX_VAR: "none",
+    }
 
 
 def test_tmux_profiles_are_one_pick_one_choice() -> None:
@@ -82,6 +87,7 @@ def test_tmux_profiles_are_one_pick_one_choice() -> None:
     )
     assert option_ansible_vars(("tmux-raidboss",)) == {
         CLAUDE_VAR: False,
+        DEVELOPER_VAR: False,
         TMUX_VAR: "raidboss",
     }
     assert option_ansible_vars(("tmux-minimal",))[TMUX_VAR] == "minimal"
@@ -183,7 +189,11 @@ def test_host_inventory_renders_option_vars(
 
     assert result.exit_code == 0
     group = json.loads(result.stdout)["all"]["children"]["dev_fortress"]
-    assert group["vars"] == {CLAUDE_VAR: True, TMUX_VAR: "none"}
+    assert group["vars"] == {
+        CLAUDE_VAR: True,
+        DEVELOPER_VAR: False,
+        TMUX_VAR: "none",
+    }
 
 
 @pytest.mark.parametrize(

@@ -99,6 +99,20 @@ Keep both repos as sibling clones and treat them as the source of truth:
 - the installed `${XDG_CONFIG_HOME:-$HOME/.config}/shell-config` is runtime
   state that the host bootstrap manages, not a place to edit
 
+To live in your `shell-config` changes on the host, turn on developer mode. Add
+`shell-config-dev` to your saved options with `ft options pick`, then run:
+
+```zsh
+ft host bootstrap localhost
+```
+
+The bootstrap clones `../shell-config` when it is missing and links your login
+shell to it. After that it never fetches, switches branches, or resets that
+clone. Save the option rather than passing `--options` once: a later bootstrap
+without it links the login shell back to the managed copy, and leaves your
+clone as it is. Developer mode applies to this machine only, not to remote
+targets.
+
 ## Platforms
 
 Ubuntu, on bare metal or WSL2, is the supported developer platform; the
