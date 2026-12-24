@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 55 tasks · 13 done · 0 doing · 17 blocked
+> 62 tasks · 14 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -34,9 +34,16 @@
 - [x] T-0017 Migrate remaining justfile helper behavior into ft — done 2026-12-24
 - [ ] T-0018 Operator: review ft command help text and target semantics — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 
-## M-0005 M6a: Python maintainability refactor (0/1)
+## M-0005 M6a: Python maintainability refactor (1/8)
 
-- [ ] T-0019 Slice M6a into tasks (module boundaries, port order, template adoption)
+- [x] T-0019 Slice M6a into tasks (module boundaries, port order, template adoption) — done 2026-12-24
+- [ ] T-0045 M6a-1: Move shared process, path, and output helpers out of cli.py
+- [ ] T-0046 M6a-2: Extract SSH keys, known hosts, and ssh config into ft.ssh — waiting on T-0045
+- [ ] T-0047 M6a-3: Extract host targets, bootstrap, validation, and doctor into ft.hosts — waiting on T-0046
+- [ ] T-0048 M6a-4: Extract the interactive selectors into ft.interactive — waiting on T-0045
+- [ ] T-0049 M6a-5: Extract Terraform, EC2 capacity, and test-fleet logic into ft.infra — waiting on T-0047
+- [ ] T-0050 M6a-6: Extract test containers and workspaces into focused modules — waiting on T-0045
+- [ ] T-0051 M6a-7: Split the Typer commands and test_cli.py by command group — waiting on T-0047, T-0048, T-0049, T-0050
 
 ## M-0006 M7: Local verification workflow (0/3)
 
