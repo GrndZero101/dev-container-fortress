@@ -145,12 +145,13 @@ def test_options_pick_saves_the_selection(
     """A confirmed pick is saved; a cancelled one leaves the file alone."""
     monkeypatch.setattr("ft.common.interactive_terminal", lambda: True)
     monkeypatch.setattr(
-        "ft.cli._interactive_multi_select", lambda *args, **kwargs: ["claude-code"]
+        "ft.interactive.interactive_multi_select",
+        lambda *args, **kwargs: ["claude-code"],
     )
     assert runner.invoke(app, ["options", "pick"]).exit_code == 0
     assert load_saved_options() == ("claude-code",)
 
-    monkeypatch.setattr("ft.cli._interactive_multi_select", lambda *a, **k: None)
+    monkeypatch.setattr("ft.interactive.interactive_multi_select", lambda *a, **k: None)
     assert runner.invoke(app, ["options", "pick"]).exit_code == 1
     assert load_saved_options() == ("claude-code",)
 
@@ -167,7 +168,7 @@ def test_options_pick_reopens_on_two_tmux_profiles(
         seen.append(kwargs["preselected"])  # type: ignore[arg-type]
         return next(picks)
 
-    monkeypatch.setattr("ft.cli._interactive_multi_select", fake_select)
+    monkeypatch.setattr("ft.interactive.interactive_multi_select", fake_select)
     result = runner.invoke(app, ["options", "pick"])
 
     assert result.exit_code == 0

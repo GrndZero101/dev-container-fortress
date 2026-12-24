@@ -2433,7 +2433,7 @@ def test_host_ssh_interactive_uses_selected_target(
     calls: list[str] = []
 
     monkeypatch.setattr(
-        "ft.cli._interactive_select_single_host_target",
+        "ft.interactive.interactive_select_single_host_target",
         lambda targets, command_name: targets[0],
     )
 
@@ -4802,7 +4802,7 @@ def test_host_doctor_interactive_uses_selected_targets(
     calls: list[str] = []
 
     monkeypatch.setattr(
-        "ft.cli._interactive_select_host_targets",
+        "ft.interactive.interactive_select_host_targets",
         lambda targets: [targets[1], targets[2]],
     )
 
@@ -5308,7 +5308,7 @@ def test_host_validate_interactive_accepts_selected_targets(
     calls: list[str] = []
 
     monkeypatch.setattr(
-        "ft.cli._interactive_select_host_targets",
+        "ft.interactive.interactive_select_host_targets",
         lambda targets: [targets[1], targets[2]],
     )
 
