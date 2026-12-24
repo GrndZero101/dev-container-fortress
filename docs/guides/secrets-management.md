@@ -264,41 +264,114 @@ After setup or restore, the target state is:
 These checks intentionally do not fail fresh environments. They distinguish
 structural readiness from restored usable secret material.
 
-## Restore Flow
+## Backup
 
-For a fresh or disposable environment, restore in this order:
+The baseline is one encrypted [rustic](https://rustic.cli.rs/) repository that
+holds your GPG keys and your password store together. Hosts get `rustic` from
+the Homebrew toolchain. The repository uses the restic format, so `restic` can
+read it too.
 
-1. Start the matching workspace profile once so Dev Fortress creates the mount
-   directories.
-2. Restore the GPG secret key material into `/home/vscode/.gnupg`.
-3. Restore the password store into `/home/vscode/.password-store`.
-4. Verify `gpg --list-secret-keys` shows the expected key.
-5. Verify `.password-store/.gpg-id` references the restored key.
-6. Run `pass show <known-entry>` as the final functional check.
+First decide where the repository password lives. It **must not live only in
+`pass`**: on a new machine you need it before `pass` works. Keep it in 1Password
+or on paper.
 
-The restore source can be an offline encrypted archive, a private Git remote for
-the password store plus separately protected GPG backup material, or a future
-`rustic` repository once the backup workflow is formalized.
+Point `rustic` at the repository, in the shell that you use for the backup or
+restore. Use a different disk, a NAS mount, or a synced folder, not the disk
+that holds the keys:
 
-## Backup Guidance
+```zsh
+export RUSTIC_REPOSITORY="/path/to/backups/secrets"
+export RUSTIC_PASSWORD_COMMAND="op read op://Private/rustic-secrets/password"
+```
 
-Minimum backup set:
+Without 1Password, skip the second line and `rustic` asks for the password.
+These variables override the repository in your own `rustic.toml`; any other
+settings in that file still apply.
 
-- exported secret keys or an offline key backup
-- ownertrust if you rely on trustdb state
-- the password-store Git repository or directory
-- recovery notes for key IDs, store remotes, and hardware-token assumptions
+Then back up:
 
-Recommended direction for M7a follow-up:
+```zsh
+umask 077
+stage="$(mktemp -d)"
+gpg --export-options backup --export-secret-keys --output "$stage/secret-keys.gpg"
+gpg --export-ownertrust > "$stage/ownertrust.txt"
+cp -Rp "${GNUPGHOME:-$HOME/.gnupg}/openpgp-revocs.d" "$stage/"
+cp -Rp "${PASSWORD_STORE_DIR:-$HOME/.password-store}" "$stage/password-store"
+rustic backup --init --as-path /secrets --tag secrets "$stage"
+rm -rf "$stage"
+rustic check --read-data
+```
 
-- use the general `rustic`-oriented backup primitive for encrypted, repeatable
-  backup and restore of the GPG backup bundle plus password-store state
-- keep repository credentials and backup repository credentials outside the
-  Docker image
-- document one smoke-tested restore path for WSL, local Docker, and disposable
-  Ubuntu EC2 workspaces
+`--init` creates the repository on the first run and does nothing later. The
+staged keys stay protected by their GPG passphrase, but the revocation
+certificates are not, which is why the block removes the folder.
 
-See [Backup and Restore](../design/backup-restore.md) for the broader operator model.
+Back up after you add or extend a key, and on a schedule that fits how often
+your passwords change. If the password store is already a private Git remote,
+that remote covers the store, but not the keys that open it.
+
+## Restore
+
+Restore goes to a staging folder first, so you can look before you change
+anything. Set the two `RUSTIC_*` variables as above.
+
+### Onto a Host
+
+For a new or rebuilt machine:
+
+```zsh
+umask 077
+stage="$(mktemp -d)"
+rustic restore latest:/secrets "$stage"
+gpg --import-options restore --import "$stage/secret-keys.gpg"
+gpg --import-ownertrust "$stage/ownertrust.txt"
+store="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+[ -e "$store" ] && echo "already exists: $store" || cp -Rp "$stage/password-store" "$store"
+rm -rf "$stage"
+```
+
+If the store already exists, the block leaves it alone. Move it aside and repeat
+to replace it.
+
+### Into a Disposable Workspace
+
+Images do not include `rustic`, so restore on the host into the state folder
+that the workspace mounts, then import inside:
+
+```zsh
+profile=ubuntu-secrets
+state="${XDG_STATE_HOME:-$HOME/.local/state}/dev-container-fortress/workspaces/$profile"
+ft workspace up "$profile"
+umask 077
+rustic restore latest:/secrets "$state/state/restore"
+ft workspace enter "$profile"
+```
+
+Then, inside the workspace:
+
+```zsh
+gpg --import-options restore --import ~/.local/state/restore/secret-keys.gpg
+gpg --import-ownertrust ~/.local/state/restore/ownertrust.txt
+cp -Rp ~/.local/state/restore/password-store/. ~/.password-store/
+rm -rf ~/.local/state/restore
+```
+
+The keys now live in that profile's host-side state, which `ft workspace reset`
+keeps. When the environment is truly disposable, delete that state yourself.
+
+### Prove It Worked
+
+```zsh
+gpg --list-secret-keys --keyid-format LONG
+cat "${PASSWORD_STORE_DIR:-$HOME/.password-store}/.gpg-id"
+pass show <known-entry>
+```
+
+The key in `.gpg-id` must be in the list, and `pass show` must print the entry.
+A backup you have never restored is a guess: run this once in `ubuntu-secrets`
+before you rely on it.
+
+See [Backup and Restore](../design/backup-restore.md) for the wider design.
 
 ## Commit Signing
 
