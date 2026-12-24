@@ -98,6 +98,7 @@ name = "mybench"
 profile = "ubuntu-full"
 # local_build = "~/src/dev-container-fortress"
 trust = "full"
+ssh_signing = false
 options = ["claude-code"]
 mounts = []
 extensions = []
@@ -114,6 +115,7 @@ repos = [
 | `profile` | An `ft workspace` profile from [`profiles.toml`](../../ft/workspaces/profiles.toml). It sets the image, its tool layers, and the persisted mounts. `ubuntu-base` and `ubuntu-full` have published images. |
 | `local_build` | Build the image from a Dev Fortress checkout instead of pulling the published one. A relative path is relative to the workbench folder, so `repos/dev-container-fortress` builds from a clone. |
 | `trust` | `full`, the only level today. A locked-down `sealed` level is planned in [`M5d`](../project/milestones/M5d-sealed-agent-workbench.md). |
+| `ssh_signing` | `true` makes Git sign every commit with the forwarded SSH agent's key; see [SSH and Commit Signing](#ssh-and-commit-signing). |
 | `options` | Optional components installed at container start, such as `claude-code`. Host-only options, such as the tmux profiles, are rejected. |
 | `mounts` | Persisted mounts to add to the profile's, such as `aws` or `gnupg`. |
 | `extensions` | VS Code extensions to add to the defaults. |
@@ -147,6 +149,54 @@ Inside the container, log in once per workbench:
 ft identity --login github     # or gitlab
 cd repos/first-repo && ft identity --local
 ```
+
+## SSH and Commit Signing
+
+SSH works through your host's SSH agent. Private key files stay on the host:
+the renderer refuses a mount of `~/.ssh` or of a key file.
+
+VS Code forwards the agent itself. The `devcontainer` CLI does not, so a
+workbench also mounts one stable path:
+
+| Where | Path |
+| --- | --- |
+| Host | `~/.local/state/dev-container-fortress/ssh-agent.sock`, a symlink |
+| Container | `/tmp/dev-fortress-ssh-agent.sock`, which `SSH_AUTH_SOCK` names |
+
+Before each start, the host symlink is pointed at the first of these that is a
+live socket:
+
+1. `$SSH_AUTH_SOCK`, on Linux and WSL2 alike
+2. `~/.1password/agent.sock`, the 1Password agent on a Linux desktop
+3. `/dev/null`, so that a host with no agent still starts the container
+
+**1Password on Linux.** Turn on the SSH agent in the 1Password app. If another
+agent, such as GNOME Keyring, already sets `SSH_AUTH_SOCK`, export
+`SSH_AUTH_SOCK=~/.1password/agent.sock` on the host to prefer 1Password.
+
+**1Password on WSL2.** 1Password's WSL integration runs `ssh.exe` on Windows
+and provides no socket, so there is nothing to mount by itself. Either use VS
+Code, or relay the Windows agent to a socket with `socat` and `npiperelay` and
+export its path as `SSH_AUTH_SOCK`. Dev Fortress does not set up that relay.
+
+> [!NOTE]
+> The socket is resolved when the container starts. If the agent restarts, or
+> you log in to the host again, restart the container. On macOS the link is
+> always `/dev/null`, because Docker Desktop refuses to start a container that
+> mounts a host socket; use VS Code there.
+
+Check it from inside, with no key files present:
+
+```zsh
+ssh-add -l
+ssh -T git@github.com
+```
+
+Set `ssh_signing = true` and render to sign commits through the same agent. Git
+uses the first key `ssh-add -L` lists; with several, pick one inside the
+container with `git config --global user.signingkey "key::ssh-ed25519 AAAA..."`.
+Commits fail while no agent is reachable. Add the public key to your forge as a
+*signing* key, which GitHub keeps separate from authentication keys.
 
 ## Building the Image Locally
 
@@ -201,14 +251,15 @@ the container reach past `repos/`:
   which amounts to root on the host
 - a bind mount of the host home directory, `/`, or a Windows drive such as
   `/mnt/c`
+- SSH key files, or the `~/.ssh` folder
 - `--privileged`, added capabilities (`--cap-add`, `capAdd`), or
   `--network host`
 
 Other sockets, such as an SSH agent, and bind mounts below the home directory
-stay allowed. The one such bind mount a workbench carries is the
-[host browser bridge](devcontainer-usage.md#host-browser-bridge) folder, so
-logins in terminal mode open the host browser; the bridge opens only `http`
-and `https` URLs.
+stay allowed. A workbench carries two such bind mounts: the SSH agent socket
+above, and the [host browser bridge](devcontainer-usage.md#host-browser-bridge)
+folder, so logins in terminal mode open the host browser; the bridge opens only
+`http` and `https` URLs.
 
 - The repos are bind-mounted, so Git hooks written into `repos/*/.git` from
   inside the container run on the host the next time host-side Git touches

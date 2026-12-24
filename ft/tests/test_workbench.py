@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
 from ft.cli import _load_workspace_profile_manifest, app
 from ft.devcontainer import browser_bridge_settings
 from ft.workbench import (
+    SSH_AGENT_CONTAINER_SOCKET,
     WorkbenchDefinition,
     guardrail_violations,
     load_workbench,
     render_workbench,
     repo_dir_name,
+    ssh_agent_settings,
+    ssh_signing_environment,
     workbench_directory,
     workbench_toml,
 )
@@ -123,7 +129,7 @@ def test_render_wires_the_browser_bridge_within_the_guardrails(
     """A workbench gets the browser bridge for CLI terminal mode."""
     content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
     bridge = browser_bridge_settings()
-    assert content["initializeCommand"] == bridge["initializeCommand"]
+    assert content["initializeCommand"].startswith(bridge["initializeCommand"])
     assert bridge["mount"] in content["mounts"]
     for name, value in bridge["containerEnv"].items():
         assert content["containerEnv"][name] == value
@@ -395,3 +401,92 @@ def test_clone_skips_present_repos(
             str(tmp_path / "repos" / "two"),
         ]
     ]
+
+
+def test_render_forwards_the_ssh_agent_and_mounts_no_keys(tmp_path: Path) -> None:
+    """A workbench reaches SSH keys only through the forwarded ssh_agent."""
+    content = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    agent = ssh_agent_settings()
+    assert agent["mount"] in content["mounts"]
+    assert content["containerEnv"]["SSH_AUTH_SOCK"] == SSH_AGENT_CONTAINER_SOCKET
+    assert content["initializeCommand"].endswith(agent["initializeCommand"])
+    assert not any("/.ssh" in mount["source"] for mount in content["mounts"])
+    assert guardrail_violations(content) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "allowed"),
+    [
+        ("${localEnv:HOME}/.ssh", False),
+        ("/home/me/.ssh/id_ed25519", False),
+        ("/home/me/.ssh/agent.sock", True),
+        ("/home/me/.1password/agent.sock", True),
+    ],
+)
+def test_guardrail_ssh_agent_sockets_pass_but_key_files_fail(
+    source: str, allowed: bool
+) -> None:
+    """An agent socket may be mounted; key files and the .ssh folder may not."""
+    mount = {"source": source, "target": "/x", "type": "bind"}
+    violations = guardrail_violations({"mounts": [mount]})
+    assert (violations == []) is allowed, violations
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize("live", ["environment", "one_password", "none"])
+def test_ssh_agent_link_follows_the_live_agent(live: str, system: str) -> None:
+    """Linux links SSH_AUTH_SOCK, then 1Password, then /dev/null; macOS the last."""
+    with (
+        tempfile.TemporaryDirectory(prefix="ft-", dir="/tmp") as folder,
+        socket.socket(socket.AF_UNIX) as environment_agent,
+        socket.socket(socket.AF_UNIX) as one_password_agent,
+    ):
+        home = Path(folder)
+        (home / ".local/state/dev-container-fortress").mkdir(parents=True)
+        (home / ".1password").mkdir()
+        uname = home / "bin" / "uname"
+        uname.parent.mkdir()
+        uname.write_text(f"#!/bin/sh\necho {system}\n", encoding="utf-8")
+        uname.chmod(0o755)
+        environment = {
+            "PATH": f"{uname.parent}:{os.environ['PATH']}",
+            "SSH_AUTH_SOCK": f"{home}/gone",
+        }
+        expected = "/dev/null"
+        if live != "none":
+            expected = f"{home}/.1password/agent.sock"
+            one_password_agent.bind(expected)
+        if live == "environment":
+            expected = f"{home}/env.sock"
+            environment_agent.bind(expected)
+            environment["SSH_AUTH_SOCK"] = expected
+        if system == "Darwin":
+            expected = "/dev/null"
+        # The devcontainer CLI substitutes ${localEnv:HOME} before running it.
+        command = ssh_agent_settings()["initializeCommand"].replace(
+            "${localEnv:HOME}", folder
+        )
+        for _ in range(2):
+            subprocess.run(["sh", "-c", command], env=environment, check=True)
+        link = home / ".local/state/dev-container-fortress/ssh-agent.sock"
+        assert os.readlink(link) == expected
+
+
+def test_ssh_agent_signing_is_opt_in(tmp_path: Path) -> None:
+    """Git signs through the ssh_agent only when the workbench asks for it."""
+    plain = _render(WorkbenchDefinition(name="wb"), tmp_path / "wb.toml")
+    assert not any(key.startswith("GIT_CONFIG") for key in plain["containerEnv"])
+
+    signing = WorkbenchDefinition(name="wb", ssh_signing=True)
+    environment = _render(signing, tmp_path / "wb.toml")["containerEnv"]
+    assert ssh_signing_environment().items() <= environment.items()
+    for key, value in (("gpg.format", "ssh"), ("commit.gpgsign", "true")):
+        result = subprocess.run(
+            ["git", "config", "--get", key],
+            env={**os.environ, **environment},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.strip() == value

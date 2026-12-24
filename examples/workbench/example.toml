@@ -5,6 +5,7 @@ directory = "."
 profile = "ubuntu-base"
 # local_build = "~/src/dev-container-fortress"
 trust = "full"
+ssh_signing = false
 options = ["claude-code"]
 mounts = []
 extensions = []

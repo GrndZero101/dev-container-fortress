@@ -62,6 +62,67 @@ WINDOWS_DRIVE_PATTERN = re.compile(r"^(/mnt/[a-zA-Z]|[a-zA-Z]:)([/\\]|$)")
 # runArgs flags whose value follows as ``--flag value`` or ``--flag=value``.
 RUN_ARG_VALUE_FLAGS = frozenset({"-v", "--volume", "--mount", "--network", "--net"})
 
+# The host's stable name for whichever SSH agent is live. Static JSON cannot
+# branch on SSH_AUTH_SOCK, so ``initializeCommand`` points this symlink at the
+# agent before each start, and Docker resolves it when it mounts it.
+SSH_AGENT_HOST_LINK = (
+    "${localEnv:HOME}/.local/state/dev-container-fortress/ssh-agent.sock"
+)
+SSH_AGENT_CONTAINER_SOCKET = "/tmp/dev-fortress-ssh-agent.sock"
+# Git settings that sign commits with the forwarded agent's first key. They
+# travel as environment variables because ~/.gitconfig does not persist, and so
+# that a host .gitconfig VS Code copies in cannot point at a host-only signer.
+SSH_SIGNING_GIT_CONFIG: tuple[tuple[str, str], ...] = (
+    ("gpg.format", "ssh"),
+    ("gpg.ssh.program", "ssh-keygen"),
+    ("gpg.ssh.defaultKeyCommand", "ssh-add -L"),
+    ("commit.gpgsign", "true"),
+)
+
+
+def ssh_agent_settings() -> dict[str, object]:
+    """Return the settings that forward the host's SSH agent.
+
+    VS Code forwards the agent itself, but the devcontainer CLI does not, so
+    CLI terminal mode mounts the socket. The host agent is ``SSH_AUTH_SOCK``
+    when that is a socket, else 1Password's Linux socket. With neither, the
+    link points at ``/dev/null``, so the container still starts and ``ssh-add``
+    reports that no agent answers. macOS always gets ``/dev/null``: Docker
+    Desktop refuses to start a container that mounts a host socket.
+
+    Returns:
+        ``initializeCommand``, the bind mount, and the container environment.
+    """
+    link = f'"{SSH_AGENT_HOST_LINK}"'
+    one_password = '"${localEnv:HOME}/.1password/agent.sock"'
+    return {
+        "initializeCommand": (
+            'agent="$SSH_AUTH_SOCK"; '
+            f'[ -S "$agent" ] || agent={one_password}; '
+            '[ -S "$agent" ] && [ "$(uname -s)" != Darwin ] || agent=/dev/null; '
+            f'ln -sfn "$agent" {link}'
+        ),
+        "mount": {
+            "source": SSH_AGENT_HOST_LINK,
+            "target": SSH_AGENT_CONTAINER_SOCKET,
+            "type": "bind",
+        },
+        "containerEnv": {"SSH_AUTH_SOCK": SSH_AGENT_CONTAINER_SOCKET},
+    }
+
+
+def ssh_signing_environment() -> dict[str, str]:
+    """Return the environment that makes Git sign commits through the agent.
+
+    Returns:
+        ``GIT_CONFIG_COUNT`` with a key and value variable per setting.
+    """
+    environment = {"GIT_CONFIG_COUNT": str(len(SSH_SIGNING_GIT_CONFIG))}
+    for index, (key, value) in enumerate(SSH_SIGNING_GIT_CONFIG):
+        environment[f"GIT_CONFIG_KEY_{index}"] = key
+        environment[f"GIT_CONFIG_VALUE_{index}"] = value
+    return environment
+
 
 def workbench_config_dir() -> Path:
     """Return the directory that holds the user's workbench definitions.
@@ -102,6 +163,8 @@ class WorkbenchDefinition(BaseModel):
             resolves against the workbench folder, so
             ``repos/dev-container-fortress`` builds from a clone.
         trust: The trust level; only ``full`` exists until ``M5d``.
+        ssh_signing: Whether Git signs commits with the forwarded SSH agent's
+            first key. Off by default, because signing fails without an agent.
         options: Optional components to install, such as ``claude-code``.
         mounts: Persisted mounts to add to the profile's.
         extensions: VS Code extensions to add to the defaults.
@@ -115,6 +178,7 @@ class WorkbenchDefinition(BaseModel):
     profile: str = DEFAULT_PROFILE
     local_build: str | None = None
     trust: Literal["full"] = "full"
+    ssh_signing: bool = False
     options: list[str] = Field(default_factory=list)
     mounts: list[str] = Field(default_factory=list)
     extensions: list[str] = Field(default_factory=list)
@@ -287,6 +351,7 @@ def workbench_toml(definition: WorkbenchDefinition) -> str:
         + f"profile = {json.dumps(definition.profile)}\n"
         + setting("local_build", definition.local_build, "~/src/dev-container-fortress")
         + f"trust = {json.dumps(definition.trust)}\n"
+        + f"ssh_signing = {json.dumps(definition.ssh_signing)}\n"
         + f"options = {_toml_list(definition.options)}\n"
         + f"mounts = {_toml_list(definition.mounts)}\n"
         + f"extensions = {_toml_list(definition.extensions)}\n"
@@ -364,6 +429,8 @@ def _source_violation(source: str) -> str | None:
         return "mounts the host root filesystem: /"
     if WINDOWS_DRIVE_PATTERN.match(path):
         return f"mounts a Windows drive: {source}"
+    if "/.ssh/" in f"{path}/" and not path.endswith(".sock"):
+        return f"mounts SSH key files: {source}"
     home = str(Path.home())
     if (
         not HOST_HOME_TOKENS.sub("", path).strip("/")
@@ -404,8 +471,8 @@ def guardrail_violations(content: dict[str, object]) -> list[str]:
 
     A ``full`` workbench keeps the host filesystem out of the container's
     reach, so its definition must not mount a container-runtime socket, the
-    host home directory, the host root, or a Windows drive, and must not run
-    privileged, add capabilities, or join the host network.
+    host home directory, the host root, a Windows drive, or SSH key files, and
+    must not run privileged, add capabilities, or join the host network.
 
     Args:
         content: A parsed ``devcontainer.json``.
@@ -533,13 +600,20 @@ def render_workbench(
 
     options = tuple(definition.options)
     bridge = browser_bridge_settings()
-    content["initializeCommand"] = bridge["initializeCommand"]
+    agent = ssh_agent_settings()
+    # The bridge's step creates the state folder that holds the agent link.
+    content["initializeCommand"] = (
+        f"{bridge['initializeCommand']}; {agent['initializeCommand']}"
+    )
     content["remoteUser"] = "vscode"
     content["containerUser"] = "vscode"
     environment = {OPTIONS_ENV: ",".join(options)}
     for option_name in options:
         environment.update(OPTION_ENV.get(option_name, {}))
     environment.update(bridge["containerEnv"])
+    environment.update(agent["containerEnv"])
+    if definition.ssh_signing:
+        environment.update(ssh_signing_environment())
     content["containerEnv"] = environment
     extra = tuple(profile.persisted_mounts) + tuple(definition.mounts)
     paths = mount_paths(homebrew=target.homebrew, option_names=options, extra=extra)
@@ -548,6 +622,7 @@ def render_workbench(
     content["mounts"] = [
         *volume_mounts(paths, f"dev-fortress-wb-{definition.name}-{{name}}"),
         bridge["mount"],
+        agent["mount"],
     ]
     content["customizations"] = vscode_customizations(tuple(definition.extensions))
     steps = [
