@@ -165,6 +165,33 @@ Use:
   table and a workspace profile for the image. There is no `ft workbench up`:
   VS Code and the devcontainer CLI run it, so no third runtime is added
 
+### Trust boundary of a workbench
+
+Agents run in workbenches without permission prompts, so the design rests on
+what the container does and does not contain. A `full` workbench protects the
+host filesystem and nothing else:
+
+| Protected by the container | Not protected |
+| --- | --- |
+| The host OS, packages, and services | Anything the credentials inside it reach: forges, cloud accounts, SSH hosts, and the 1Password vaults its service account can read |
+| The host home directory, dotfiles, SSH private keys, and host-side tools | The bind-mounted `repos/`: uncommitted work can be lost, and Git hooks written there run on the host the next time host-side Git touches that repo |
+| Other host checkouts outside `repos/` | The network: the LAN, host services, and cloud metadata are as reachable as from the host |
+| The Windows side of a WSL2 host | Prompt injection: content an agent reads can steer it toward anything in this column |
+
+Three choices follow from that:
+
+- the filesystem side is enforced where the definition is generated, so a
+  breach fails `ft workbench render` instead of relying on review
+- credentials come in through channels that keep the secret on the host or
+  narrow its scope: a forwarded SSH agent, a vault-scoped 1Password service
+  account, and a non-production AWS default
+- account-level mistakes get friction, through the Claude Code deny list, and
+  not a claim of safety. Untrusted input needs the `sealed` level planned in
+  [`M5d`](../project/milestones/M5d-sealed-agent-workbench.md)
+
+The controls are listed in the
+[container standards](container-standards.md#what-a-full-workbench-protects).
+
 ### One definition, two runtimes
 
 `ft workspace` and the devcontainers start the same images from one shared
