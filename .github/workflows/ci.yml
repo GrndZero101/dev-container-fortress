@@ -20,6 +20,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
+  # Each image build would otherwise upload a build record as an artifact.
+  DOCKER_BUILD_RECORD_UPLOAD: false
   REGISTRY: ghcr.io
   IMAGE_NAME: grndzero101/dev-container-fortress
   PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
