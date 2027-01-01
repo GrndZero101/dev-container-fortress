@@ -37,6 +37,9 @@ jobs:
     name: Lint and test
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-26.04
+    # A job-level `if` cannot read `env`, so pass the publish decision on.
+    outputs:
+      publish: ${{ env.PUBLISH }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -110,10 +113,10 @@ jobs:
       packages: write
     strategy:
       fail-fast: false
-      # Each image builds natively on both CPUs. Only amd64 publishes: one tag
-      # for both would need a merged manifest.
+      # Each image builds natively on both CPUs and is pushed by digest, without
+      # a tag. The publish job then puts both digests behind one tag.
       matrix:
-        name: [ubuntu, ubuntu-full, ubuntu-full-rolling, alpine, arch]
+        name: &image-names [ubuntu, ubuntu-full, ubuntu-full-rolling, alpine, arch]
         platform: [linux/amd64, linux/arm64]
         # Arch is amd64-only; the official archlinux base image has no arm64 build.
         exclude:
@@ -130,10 +133,6 @@ jobs:
             target: ubuntu
             build-args: |
               HOMEBREW_FLOOR=cold
-            tags: |
-              type=raw,value=ubuntu,enable={{is_default_branch}}
-              type=match,pattern=v(.*),group=1,prefix=ubuntu-v
-              type=sha,prefix=ubuntu-sha-
           - name: ubuntu-full
             dockerfile: containers/ubuntu/Dockerfile
             target: ubuntu
@@ -142,10 +141,6 @@ jobs:
               WORKSPACE_TOOL_LAYER_GITFORGE=1
               WORKSPACE_TOOL_LAYER_SECRETS=1
               WORKSPACE_TOOL_LAYER_AWS=1
-            tags: |
-              type=raw,value=ubuntu-full,enable={{is_default_branch}}
-              type=match,pattern=v(.*),group=1,prefix=ubuntu-full-v
-              type=sha,prefix=ubuntu-full-sha-
           # ubuntu-full on the newest Ubuntu release, to catch breakage early.
           - name: ubuntu-full-rolling
             dockerfile: containers/ubuntu/Dockerfile
@@ -156,27 +151,15 @@ jobs:
               WORKSPACE_TOOL_LAYER_GITFORGE=1
               WORKSPACE_TOOL_LAYER_SECRETS=1
               WORKSPACE_TOOL_LAYER_AWS=1
-            tags: |
-              type=raw,value=ubuntu-full-rolling,enable={{is_default_branch}}
-              type=match,pattern=v(.*),group=1,prefix=ubuntu-full-rolling-v
-              type=sha,prefix=ubuntu-full-rolling-sha-
           - name: alpine
             dockerfile: containers/alpine/Dockerfile
             target: alpine
             build-args: ""
-            tags: |
-              type=raw,value=alpine,enable={{is_default_branch}}
-              type=match,pattern=v(.*),group=1,prefix=alpine-v
-              type=sha,prefix=alpine-sha-
           - name: arch
             dockerfile: containers/arch/Dockerfile
             target: arch
             build-args: |
               HOMEBREW_FLOOR=cold
-            tags: |
-              type=raw,value=arch,enable={{is_default_branch}}
-              type=match,pattern=v(.*),group=1,prefix=arch-v
-              type=sha,prefix=arch-sha-
 
     steps:
       - name: Check out repository
@@ -185,21 +168,26 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Log in to GitHub Container Registry
-        if: env.PUBLISH == 'true' && matrix.platform == 'linux/amd64'
+      - &registry-login
+        name: Log in to GitHub Container Registry
+        if: env.PUBLISH == 'true'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image metadata
-        if: env.PUBLISH == 'true' && matrix.platform == 'linux/amd64'
+      - &image-metadata
+        name: Generate image metadata
+        if: env.PUBLISH == 'true'
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: ${{ matrix.tags }}
+          tags: |
+            type=raw,value=${{ matrix.name }},enable={{is_default_branch}}
+            type=match,pattern=v(.*),group=1,prefix=${{ matrix.name }}-v
+            type=sha,prefix=${{ matrix.name }}-sha-
 
       - name: Build smoke-test image
         uses: docker/build-push-action@v7
@@ -254,14 +242,82 @@ jobs:
             pass --version
           '
 
-      - name: Publish image
-        if: env.PUBLISH == 'true' && matrix.platform == 'linux/amd64'
+      - name: Push image by digest
+        if: env.PUBLISH == 'true'
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push=true,push-by-digest=true,name-canonical=true
           labels: ${{ steps.meta.outputs.labels }}
           build-args: ${{ matrix.build-args }}
+
+      - name: Record the digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir digests
+          touch "digests/${DIGEST#sha256:}"
+
+      # The dots keep the publish job's `digest.ubuntu.*` from also matching
+      # ubuntu-full.
+      - name: Upload the digest
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest.${{ matrix.name }}.${{ runner.arch }}
+          path: digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish ${{ matrix.name }}
+    needs: [checks, images]
+    # Run even when an image failed, so that one broken image does not hold back
+    # the others. The failed image stops at the digest count below.
+    if: ${{ !cancelled() && needs.images.result != 'skipped' && needs.checks.outputs.publish == 'true' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: *image-names
+        include:
+          - platforms: 2
+          - name: arch
+            platforms: 1
+    steps:
+      - *registry-login
+
+      - *image-metadata
+
+      - name: Download the digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest.${{ matrix.name }}.*
+          path: digests
+          merge-multiple: true
+
+      - name: Tag the merged image
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          PLATFORMS: ${{ matrix.platforms }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          shopt -s nullglob
+          digests=(digests/*)
+          # A tag that lost a platform would break hosts that already use it.
+          if [[ ${#digests[@]} -ne $PLATFORMS ]]; then
+            echo "::error::expected $PLATFORMS platform digests, found ${#digests[@]}; leaving the published tags alone"
+            exit 1
+          fi
+          mapfile -t tags <<<"$TAGS"
+          docker buildx imagetools create \
+            "${tags[@]/#/--tag=}" \
+            "${digests[@]/#digests\//$IMAGE@sha256:}"
+          docker buildx imagetools inspect "${tags[0]}"

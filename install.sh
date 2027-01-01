@@ -91,7 +91,7 @@ Modes:
 
 Workspace image (workspace mode only):
   --workspace-image local      Default. Build the image on this machine.
-  --workspace-image published  Pull the CI-published image (amd64 only) instead.
+  --workspace-image published  Pull the CI-published image instead.
 
 Optional components are installed only when selected, and only in host mode:
 claude-code, shell-config-dev (run a ../shell-config clone as the login shell),

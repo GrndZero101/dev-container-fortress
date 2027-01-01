@@ -1330,9 +1330,8 @@ def pull_workspace_profile(
     )
     if pull_result.returncode != 0:
         common.console.print(
-            f"[red]failed to pull {profile.published_image}.[/red] CI publishes "
-            f"amd64 images only today; build locally with `ft workspace build "
-            f"{profile_name}`"
+            f"[red]failed to pull {profile.published_image}.[/red] "
+            f"Build it locally instead with `ft workspace build {profile_name}`"
         )
         return False
 
