@@ -116,6 +116,8 @@ def test_deny_list_policy_bypasses_prompts_and_runs_the_hook() -> None:
     assert re.fullmatch(entry["matcher"], "Bash")
     command = entry["hooks"][0]["command"]
     assert f"{IMAGE_POLICY_DIR}/{HOOK.name}" in command
+    # Not a bare python3, which could be the one Homebrew installs.
+    assert command.startswith('"$HOME/.local/bin/python3" -I ')
     dockerfile = (REPO_ROOT / "containers/ubuntu/Dockerfile").read_text("utf-8")
     assert f"containers/common/claude-policy {IMAGE_POLICY_DIR}" in dockerfile
 

@@ -137,6 +137,10 @@ That means they should:
   `ft/pyproject.toml` to match.
 - Managed Python versions required by repo-owned tools should be installed via
   `uv`, not assumed from the distro Python version.
+- Plain `python` and `python3` are that `uv` Python: the image links them in
+  `~/.local/bin`, which comes first on `PATH`. The distro's Python serves only
+  the distro's packages, which call `/usr/bin/python3` by its full path.
+  Homebrew's Python is acceptable only as a dependency of a formula.
 - Optional corporate CA trust should be an explicit opt-in, not a default behavior.
 - When enabled, corporate CA material should come from an explicitly provided directory of PEM-formatted `.crt` files.
 - The build should validate those `.crt` files before installation and install them into the distro trust store before repo-managed network fetches such as the Astral installer or downloader-managed tool downloads.

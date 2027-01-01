@@ -7,7 +7,7 @@ an unusual spelling gets past it.
 
 It reads the hook input on stdin and exits 0 to allow or 2 to block, with the
 reason on stderr for Claude. It uses only the standard library, because it runs
-on the image's own ``python3``.
+on the image's uv-managed Python, outside any project environment.
 """
 
 from __future__ import annotations
