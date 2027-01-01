@@ -747,8 +747,8 @@ The local `ft` loop (see `M7`) stays the primary verification surface for now.
 
 - branch and pull-request CI now gates image builds and GHCR publishing on
   pre-commit, pytest, and Terraform checks (`ci.yml`, landed with `M9a`)
-- possible follow-ups: Buildx layer caching, arm64 image builds, and branch
-  protection that requires the `CI` checks
+- possible follow-ups: Buildx layer caching, and branch protection that
+  requires the `CI` checks
 
 ### Onboarding and Toolchain
 

@@ -264,7 +264,7 @@ When it finishes, open a new terminal so your user picks up the `docker`
 group, then run `ft workspace enter ubuntu-full`. The image is built locally by
 default, because corporate networks may block public registries; add
 `--workspace-image published` to pull the published image instead, which is
-faster but amd64 only today.
+faster.
 
 > [!TIP]
 > A thin host becomes a full workstation when you re-run the installer without

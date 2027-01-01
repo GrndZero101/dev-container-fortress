@@ -33,8 +33,7 @@ ft workspace enter ubuntu-full
 
 - `doctor` reports whether Docker, the image, and the mounts are ready
 - `build` builds the image locally. `ft workspace pull <profile>` fetches the
-  image CI publishes instead, for profiles that have one; it is faster, and
-  amd64 only today
+  image CI publishes instead, for profiles that have one, which is faster
 - `up` starts the container, replacing any existing one
 - `enter` opens an interactive shell, starting the workspace first if needed
 

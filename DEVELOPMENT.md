@@ -174,11 +174,11 @@ no help text.
    `ubuntu:26.04` container
 3. `Build and smoke test`: builds each image in the matrix on amd64 and arm64
    runners and runs its in-image smoke checks. Arch is amd64 only
+4. `Publish`: puts both platforms of each image behind one tag on GHCR. An image
+   that failed on either platform keeps its previous tag
 
-The last two start once the first passes.
-
-Only pushes to `main` and `v*` tags publish images to GHCR, for amd64 only. Feature branches
-build and test without publishing. Pull requests from forks trigger the same
+Jobs 2 and 3 start once the first passes. Only pushes to `main` and `v*` tags
+publish; feature branches build and test without publishing. Pull requests from forks trigger the same
 checks; same-repository pull requests reuse their branch push run.
 
 Every job runs on a pinned Ubuntu LTS runner (`ubuntu-26.04`), not
