@@ -1,6 +1,6 @@
 # Plan board — dev-container-fortress
 
-> 64 tasks · 32 done · 1 doing · 17 blocked
+> 64 tasks · 33 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
@@ -72,7 +72,7 @@
 
 - [ ] T-0031 Operator: re-scope M9 against what M4a and M7b already delivered, then add tasks — blocked: Operator decision: record the choice with tp note, then close or unblock.
 
-## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (3/13)
+## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (4/13)
 
 - [ ] T-0032 Bump .python-version to 3.15 once an ansible-core release supports it — blocked: Waiting on an ansible-core release that supports Python 3.15 (2.21.5 crashes: dataclasses has no _is_type).
 - [ ] T-0033 Find what wipes WSLInterop when a sibling WSL2 distro shuts down, and consider a self-heal timer — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
@@ -85,7 +85,7 @@
 - [ ] T-0040 Operator carry-over M5c: replace a container after an ad hoc `brew install` and confirm it behaves as documented — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [ ] T-0041 Operator carry-over M5c-7: archive tboss-workspace with a pointer and close the M5a note about its persisted state — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [x] T-0042 Carry-over M5b: add a stock ubuntu:26.04 container CI check of the installer prerequisites — done 2026-12-24
-- [ ] T-0052 Publish arm64 images beside amd64 — **doing** · verify: `grep -q 'imagetools create' .github/workflows/ci.yml && docker buildx imagetools inspect ghcr.io/grndzero101/dev-container-fortress:ubuntu-full | grep -q linux/arm64`
+- [x] T-0052 Publish arm64 images beside amd64 — done 2027-01-01, 601a1cb
 - [ ] T-0053 Stop release tags from racing five images onto one latest tag
 
 ## Blockers
