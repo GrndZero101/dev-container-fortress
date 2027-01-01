@@ -1,13 +1,13 @@
 # Plan board — dev-container-fortress
 
-> 64 tasks · 32 done · 1 doing · 17 blocked
+> 66 tasks · 35 done · 0 doing · 17 blocked
 
 ## M-0001 M6b: Documentation consolidation (1/1) — done
 
 - [x] T-0001 Add a paragraph and an example to the main ft command docstrings — done 2026-11-21, 4a6bc18
 - [x] ~~T-0002 Operator: cold timed bare-metal Ubuntu baseline run (M5e baseline and M6b read-through)~~ — cancelled
 
-## M-0002 M5f: Agent workbench guardrails (6/8)
+## M-0002 M5f: Agent workbench guardrails (6/9)
 
 - [x] T-0003 M5f-1a: Enforce workbench filesystem guardrails in the renderer and --check — done 2026-11-28, 0d20329
 - [x] T-0004 M5f-1b: URL-only validation in ft.browser_bridge, then the bridge in the devcontainers for CLI terminal mode — done 2026-11-28, 061ff84
@@ -17,6 +17,7 @@
 - [x] T-0008 M5f-2: Claude Code bypass mode by default in workbenches, with a PreToolUse deny-list hook — done 2026-12-24
 - [ ] T-0009 Decide: does a workbench need Docker inside it (Docker-in-Docker, rootless, or Sysbox)? — blocked: Operator decision: record the choice with tp note, then close or unblock.
 - [ ] T-0010 Operator: in-workbench agent checks and a multi-hour bypass-mode Claude Code task delivered as a PR — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
+- [ ] T-0054 Operator: WSL2 workbench checks (Windows drive unreachable, browser bridge rejects non-web links)
 
 ## M-0003 M5e: Zero to Hero developer workstation (5/6)
 
@@ -72,7 +73,7 @@
 
 - [ ] T-0031 Operator: re-scope M9 against what M4a and M7b already delivered, then add tasks — blocked: Operator decision: record the choice with tp note, then close or unblock.
 
-## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (3/13)
+## M-0011 Backlog: parked items, v0.1.0 follow-ups, and carry-overs from merged milestones (6/14)
 
 - [ ] T-0032 Bump .python-version to 3.15 once an ansible-core release supports it — blocked: Waiting on an ansible-core release that supports Python 3.15 (2.21.5 crashes: dataclasses has no _is_type).
 - [ ] T-0033 Find what wipes WSLInterop when a sibling WSL2 distro shuts down, and consider a self-heal timer — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
@@ -85,8 +86,9 @@
 - [ ] T-0040 Operator carry-over M5c: replace a container after an ad hoc `brew install` and confirm it behaves as documented — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [ ] T-0041 Operator carry-over M5c-7: archive tboss-workspace with a pointer and close the M5a note about its persisted state — blocked: Operator task: needs a person and hardware or accounts an agent session does not have. Unblock and start it when you run it; record results with tp note.
 - [x] T-0042 Carry-over M5b: add a stock ubuntu:26.04 container CI check of the installer prerequisites — done 2026-12-24
-- [ ] T-0052 Publish arm64 images beside amd64 — **doing** · verify: `grep -q 'imagetools create' .github/workflows/ci.yml && docker buildx imagetools inspect ghcr.io/grndzero101/dev-container-fortress:ubuntu-full | grep -q linux/arm64`
-- [ ] T-0053 Stop release tags from racing five images onto one latest tag
+- [x] T-0052 Publish arm64 images beside amd64 — done 2027-01-01, 601a1cb
+- [x] T-0053 Stop release tags from racing five images onto one latest tag — done 2027-01-01
+- [x] T-0055 Make python and python3 in the images uv's Python, not Homebrew's — done 2027-01-01
 
 ## Blockers
 

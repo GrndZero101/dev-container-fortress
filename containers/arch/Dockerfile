@@ -218,7 +218,12 @@ RUN --mount=type=bind,source=.,target=/tmp/build-context,readonly \
     /usr/local/bin/install-shell-config /tmp/build-context
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
 # The repo-root .python-version is the one Python pin for Dev Fortress code.
-RUN uv python install "$(cat ${XDG_DATA_HOME}/dev-container-fortress/.python-version)"
+# The links make it the plain python3 as well, ahead of the distro's and of the one
+# Homebrew installs as a dependency. uv's own --default flag is still experimental.
+RUN version="$(cat ${XDG_DATA_HOME}/dev-container-fortress/.python-version)" \
+  && uv python install "${version}" \
+  && ln -s "$(uv python find --managed-python "${version}")" ${HOME}/.local/bin/python3 \
+  && ln -s python3 ${HOME}/.local/bin/python
 RUN uv tool install --python "$(cat ${XDG_DATA_HOME}/dev-container-fortress/.python-version)" \
     ${XDG_DATA_HOME}/dev-container-fortress/ft
 RUN ft completion install zsh

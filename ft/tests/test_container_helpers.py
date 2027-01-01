@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENSURE_CLAUDE_CODE = REPO_ROOT / "containers" / "common" / "ensure-claude-code.sh"
 
@@ -49,3 +51,19 @@ def test_ensure_claude_code_relinks_the_highest_version(tmp_path: Path) -> None:
     assert launcher.readlink() == versions_dir / "2.1.329"
     assert "relinked persisted version 2.1.329" in result.stdout
     assert result.stdout.strip().endswith("2.1.329 (Claude Code)")
+
+
+@pytest.mark.parametrize("target", ["alpine", "arch", "ubuntu"])
+def test_every_image_links_python3_to_the_uv_python(target: str) -> None:
+    """Plain python and python3 are uv's, ahead of Homebrew's and the distro's.
+
+    CI's smoke test checks the links in the built images.
+    """
+    dockerfile = (REPO_ROOT / "containers" / target / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    assert "$(uv python find --managed-python" in dockerfile
+    assert "${HOME}/.local/bin/python3" in dockerfile
+    assert "ln -s python3 ${HOME}/.local/bin/python\n" in dockerfile
+    paths = [line for line in dockerfile.splitlines() if line.startswith("ENV PATH=")]
+    assert paths and paths[-1].startswith("ENV PATH=${HOME}/.local/bin:")

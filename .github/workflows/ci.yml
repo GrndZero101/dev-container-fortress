@@ -184,6 +184,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # A version tag would otherwise push every image to one shared
+          # `latest`, and the last job to finish would win.
+          flavor: latest=false
           tags: |
             type=raw,value=${{ matrix.name }},enable={{is_default_branch}}
             type=match,pattern=v(.*),group=1,prefix=${{ matrix.name }}-v
@@ -215,6 +218,12 @@ jobs:
             else
               ft plan --manifest /home/vscode/.local/share/dev-container-fortress/ft/tools/tools.toml --target ${{ matrix.target }} --use-manifest-version
             fi
+            # Homebrew brings its own Python; plain python3 must stay the uv one.
+            for name in python python3; do
+              prefix="$($name -c "import sys; print(sys.base_prefix)")"
+              echo "$name: $prefix"
+              [[ "$prefix" == "$HOME"/.local/share/uv/python/* ]]
+            done
             whoami
             zsh --version
             git --version
